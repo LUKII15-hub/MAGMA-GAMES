@@ -28,3 +28,17 @@ jobs:
           name: magma-ui-check
           path: qa-*.png
           if-no-files-found: warn
+  container-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from a restrictive checkout
+        run: |
+          chmod -R go-rwx server
+          docker build -t magma-container-test server
+      - name: Verify the non-root application and static files
+        run: |
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /tmp:rw,size=64m magma-container-test \
+            python -c "import os; from app import app; from pathlib import Path; assert os.getuid()==10001; assert Path('/app/static/index.html').read_text(); assert Path('/app/static/launcher.html').read_text(); assert Path('/app/static/icon.png').read_bytes(); print('Non-root container startup and assets OK')"
