@@ -1,7 +1,10 @@
 import os, sqlite3, hashlib, secrets, time, json, re
 from pathlib import Path
 DATA=Path(os.environ.get("MAGMA_DATA","./data")).resolve()
-MAX_UPLOAD=int(os.environ.get("MAGMA_MAX_UPLOAD",str(512*1024*1024)))
+PLATFORM_MAX_UPLOAD=100_000_000_000
+SCAN_MAX_FILE=512*1024*1024
+# Never accept a file larger than the current scanner can fully assess.
+MAX_UPLOAD=min(PLATFORM_MAX_UPLOAD, SCAN_MAX_FILE, max(1,int(os.environ.get("MAGMA_MAX_UPLOAD",str(SCAN_MAX_FILE)))))
 EXTS={".exe",".msi",".zip",".apk",".ipa",".deb",".rpm",".appimage",".dmg",".pkg"}
 def db():
     DATA.mkdir(parents=True,exist_ok=True)
@@ -16,7 +19,7 @@ def init():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, block_reason TEXT, blocked_at INTEGER, must_change_password INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid TEXT REFERENCES users(id), expires INTEGER);
-        CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), title TEXT, description TEXT, release_date TEXT, created INTEGER, logo TEXT, banner TEXT);
+        CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), title TEXT, description TEXT, release_date TEXT, created INTEGER, logo TEXT, banner TEXT, blocked INTEGER NOT NULL DEFAULT 0, block_reason TEXT, deleted INTEGER NOT NULL DEFAULT 0, price_cents INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS releases(id TEXT PRIMARY KEY, game TEXT REFERENCES games(id), version TEXT, platform TEXT, filename TEXT, source TEXT, target TEXT, entry TEXT, state TEXT, findings TEXT, sha TEXT, size INTEGER, created INTEGER, published_at INTEGER, ai_summary TEXT, UNIQUE(game,version,platform));
         CREATE TABLE IF NOT EXISTS library(uid TEXT REFERENCES users(id), game TEXT REFERENCES games(id), PRIMARY KEY(uid,game));
         CREATE TABLE IF NOT EXISTS wishlist(uid TEXT REFERENCES users(id), game TEXT REFERENCES games(id), PRIMARY KEY(uid,game));
@@ -27,6 +30,10 @@ def init():
         for column, definition in (("blocked","INTEGER NOT NULL DEFAULT 0"),("block_reason","TEXT"),("blocked_at","INTEGER"),("must_change_password","INTEGER NOT NULL DEFAULT 0")):
             if column not in user_cols:
                 c.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+        game_cols={r["name"] for r in c.execute("PRAGMA table_info(games)")}
+        for column, definition in (("blocked","INTEGER NOT NULL DEFAULT 0"),("block_reason","TEXT"),("deleted","INTEGER NOT NULL DEFAULT 0"),("price_cents","INTEGER NOT NULL DEFAULT 0")):
+            if column not in game_cols:
+                c.execute(f"ALTER TABLE games ADD COLUMN {column} {definition}")
         if not any(r["name"]=="ai_summary" for r in c.execute("PRAGMA table_info(releases)")):
             c.execute("ALTER TABLE releases ADD COLUMN ai_summary TEXT")
 def uid(): return secrets.token_hex(16)

@@ -188,4 +188,4 @@ if __name__=="__main__":
     # One scanner worker per deployment. Interrupted scans must run again.
     with db() as c: c.execute("UPDATE releases SET state='queued' WHERE state='scanning'")
     while True:
-        if not process_once(): time.sleep(2)
+        if not process_once(): time.sleep(.5)

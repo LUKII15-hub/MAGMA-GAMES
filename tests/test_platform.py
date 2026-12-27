@@ -132,6 +132,50 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(second.post("/api/login",json={"name":new,"password":permanent}).status_code,200)
         self.assertFalse(second.get("/api/me").json()["must_change_password"])
         self.assertEqual(second.get("/api/admin/users").status_code,200)
+    def test_game_moderation_and_owner_delete(self):
+        import secrets
+        rid=self.create("Game.zip",data=makezip({"assets/readme.txt":b"hello"}))
+        with patch("scanner.scan_tree",return_value=[]): self.assertTrue(scanner.process_once())
+        self.assertEqual(self.client.post("/api/releases/"+rid+"/publish").status_code,200)
+        other=TestClient(app); other.headers["Origin"]="http://testserver"
+        name="moderator_"+secrets.token_hex(4)
+        self.assertEqual(other.post("/api/register",json={"name":name,"password":"test-only-password-17"}).status_code,200)
+        self.assertEqual(other.delete("/api/games/"+self.gid).status_code,404)
+        self.assertEqual(other.get("/api/admin/games").status_code,403)
+        self.assertEqual(other.post("/api/admin/games/"+self.gid+"/block",json={"reason":"Test"}).status_code,403)
+        with db() as c:c.execute("UPDATE users SET admin=1 WHERE name=?",(name,))
+        self.assertNotIn(self.gid,[g["id"] for g in other.get("/api/studio").json()])
+        self.assertEqual(other.get("/api/admin/games/"+self.gid+"/releases").status_code,200)
+        self.assertEqual(other.post("/api/admin/games/"+self.gid+"/block",json={"reason":"Review"}).status_code,200)
+        self.assertEqual(self.client.get("/api/download/"+rid).status_code,404)
+        self.assertEqual(self.client.get("/api/artifact/"+rid).status_code,404)
+        self.assertNotIn(self.gid,[g["id"] for g in self.client.get("/api/catalog").json()])
+        self.assertEqual(other.post("/api/admin/games/"+self.gid+"/unblock").status_code,200)
+        self.assertEqual(self.client.get("/api/download/"+rid).status_code,200)
+        self.assertEqual(self.client.delete("/api/games/"+self.gid).status_code,200)
+        self.assertEqual(self.client.get("/api/download/"+rid).status_code,404)
+        self.assertNotIn(self.gid,[g["id"] for g in self.client.get("/api/studio").json()])
+    def test_payment_fail_closed_and_preserve_images(self):
+        from PIL import Image
+        pic=io.BytesIO()
+        Image.new("RGB",(16,16),"red").save(pic,format="PNG")
+        for kind in ("logo","banner"):
+            self.assertEqual(self.client.put("/api/games/"+self.gid+"/image/"+kind,content=pic.getvalue()).status_code,200)
+        before=self.client.get("/api/studio").json()[0]
+        self.assertEqual(self.client.put("/api/games/"+self.gid,json={"title":"Paid","description":"Draft","release_date":"2027-01-01","price_cents":499}).status_code,200)
+        after=self.client.get("/api/studio").json()[0]
+        self.assertEqual(before["logo"],after["logo"]);self.assertEqual(before["banner"],after["banner"])
+        rid=self.create("Game.zip",data=makezip({"assets/readme.txt":b"hello"}))
+        with patch("scanner.scan_tree",return_value=[]): self.assertTrue(scanner.process_once())
+        self.assertEqual(self.client.post("/api/releases/"+rid+"/publish").status_code,409)
+        self.assertEqual(self.client.get("/api/download/"+rid).status_code,404)
+        self.assertEqual(self.client.put("/api/games/"+self.gid,json={"title":"Free","description":"Draft","release_date":"2027-01-01","price_cents":0}).status_code,200)
+        self.assertEqual(self.client.post("/api/releases/"+rid+"/publish").status_code,200)
+    def test_upload_limit_config(self):
+        config=self.client.get("/api/config").json()
+        self.assertEqual(config["platform_max_upload"],100_000_000_000)
+        self.assertLessEqual(config["max_upload"],512*1024*1024)
+        self.assertFalse(config["payments_available"])
     def test_launcher_and_sidebar(self):
         self.assertIn("MAGMA GAMES",self.client.get("/launcher.html").text)
         self.assertIn('data-page="wishlist"',self.client.get("/").text)

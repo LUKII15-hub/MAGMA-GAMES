@@ -1,4 +1,4 @@
-import os, json, re, secrets, time, threading
+import os, json, re, secrets, time, threading, shutil
 from collections import defaultdict, deque
 from datetime import date
 from pathlib import Path
@@ -47,12 +47,15 @@ def user(req,required=True,allow_password_change=False):
     if u and u["must_change_password"] and not allow_password_change: raise HTTPException(403,"Bitte ändere zuerst dein temporäres Passwort.")
     return u
 def own(c,gid,u):
-    g=c.execute("SELECT * FROM games WHERE id=?",(gid,)).fetchone()
+    g=c.execute("SELECT * FROM games WHERE id=? AND deleted=0",(gid,)).fetchone()
     if not g or (g["owner"]!=u["id"] and not u["admin"]): raise HTTPException(404,"Spiel nicht gefunden")
     return g
 class Login(BaseModel):
     name: str=Field(min_length=3,max_length=32)
     password: str=Field(min_length=10,max_length=128)
+class SignIn(BaseModel):
+    name: str=Field(min_length=3,max_length=32)
+    password: str=Field(min_length=1,max_length=128)
 class AdminCreate(BaseModel):
     name: str=Field(min_length=3,max_length=32)
     password: str=Field(min_length=12,max_length=128)
@@ -65,6 +68,7 @@ class Game(BaseModel):
     title: str=Field(min_length=1,max_length=100)
     description: str=Field(max_length=4000)
     release_date: date
+    price_cents: int=Field(default=0,ge=0,le=1_000_000)
 class Release(BaseModel):
     version: str=Field(min_length=1,max_length=40)
     platform: str
@@ -93,7 +97,7 @@ def register(v:Login,req:Request,response:Response):
         u=c.execute("SELECT * FROM users WHERE name=?",(v.name,)).fetchone()
     return login_cookie(response,u)
 @app.post("/api/login")
-def login(v:Login,req:Request,response:Response):
+def login(v:SignIn,req:Request,response:Response):
     rate(req,"login",12,300)
     with db() as c: u=c.execute("SELECT * FROM users WHERE name=? COLLATE NOCASE",(v.name,)).fetchone()
     if not u or not password_ok(v.password,u["password"]): raise HTTPException(401,"Anmeldung fehlgeschlagen.")
@@ -162,22 +166,22 @@ def unblock_user(target_id:str,req:Request):
     return {"ok":True}
 def game_json(c,g):
     r=c.execute("SELECT * FROM releases WHERE game=? AND state='published' ORDER BY published_at DESC",(g["id"],)).fetchall()
-    return {**{k:g[k] for k in ("id","title","description","release_date","logo","banner")},"releases":[public_release(x) for x in r]}
+    return {**{k:g[k] for k in ("id","title","description","release_date","logo","banner","price_cents")},"releases":[public_release(x) for x in r]}
 @app.get("/api/catalog")
 def catalog():
     with db() as c:
-        rows=c.execute("SELECT * FROM games WHERE EXISTS (SELECT 1 FROM releases WHERE game=games.id AND state='published') ORDER BY created DESC").fetchall()
+        rows=c.execute("SELECT * FROM games WHERE deleted=0 AND blocked=0 AND price_cents=0 AND EXISTS (SELECT 1 FROM releases WHERE game=games.id AND state='published') ORDER BY created DESC").fetchall()
         return [game_json(c,g) for g in rows]
 @app.get("/api/library")
 def library(req:Request):
     u=user(req)
     with db() as c:
-        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN library ON game=games.id WHERE uid=?",(u["id"],))]
+        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN library ON game=games.id WHERE uid=? AND games.deleted=0 AND games.blocked=0 AND games.price_cents=0",(u["id"],))]
 @app.post("/api/library/{gid}")
 def add_library(gid:str,req:Request):
     u=user(req)
     with db() as c:
-        if not c.execute("SELECT 1 FROM releases WHERE game=? AND state='published'",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
+        if not c.execute("SELECT 1 FROM releases r JOIN games g ON g.id=r.game WHERE r.game=? AND r.state='published' AND g.deleted=0 AND g.blocked=0 AND g.price_cents=0",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
         c.execute("INSERT OR IGNORE INTO library VALUES(?,?)",(u["id"],gid))
     return {"ok":True}
 @app.delete("/api/library/{gid}")
@@ -189,12 +193,12 @@ def remove_library(gid:str,req:Request):
 def wishlist(req:Request):
     u=user(req)
     with db() as c:
-        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN wishlist ON game=games.id WHERE uid=?",(u["id"],))]
+        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN wishlist ON game=games.id WHERE uid=? AND games.deleted=0 AND games.blocked=0 AND games.price_cents=0",(u["id"],))]
 @app.post("/api/wishlist/{gid}")
 def add_wishlist(gid:str,req:Request):
     u=user(req)
     with db() as c:
-        if not c.execute("SELECT 1 FROM releases WHERE game=? AND state='published'",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
+        if not c.execute("SELECT 1 FROM releases r JOIN games g ON g.id=r.game WHERE r.game=? AND r.state='published' AND g.deleted=0 AND g.blocked=0 AND g.price_cents=0",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
         c.execute("INSERT OR IGNORE INTO wishlist VALUES(?,?)",(u["id"],gid))
     return {"ok":True}
 @app.delete("/api/wishlist/{gid}")
@@ -206,19 +210,66 @@ def remove_wishlist(gid:str,req:Request):
 def studio(req:Request):
     u=user(req)
     with db() as c:
-        games=c.execute("SELECT * FROM games WHERE owner=? OR ?=1 ORDER BY created DESC",(u["id"],u["admin"])).fetchall()
+        games=c.execute("SELECT * FROM games WHERE deleted=0 AND owner=? ORDER BY created DESC",(u["id"],)).fetchall()
         return [{**dict(g),"releases":[{**dict(r),"findings":json.loads(r["findings"] or "[]")} for r in c.execute("SELECT * FROM releases WHERE game=? ORDER BY created DESC",(g["id"],))]} for g in games]
 @app.post("/api/games")
 def create_game(v:Game,req:Request):
     u=user(req); rate(req,"game",20,3600); gid=uid()
     with db() as c:
-        c.execute("INSERT INTO games VALUES(?,?,?,?,?,?,NULL,NULL)",(gid,u["id"],v.title,v.description,v.release_date.isoformat(),now()))
+        c.execute("INSERT INTO games(id,owner,title,description,release_date,created,price_cents) VALUES(?,?,?,?,?,?,?)",(gid,u["id"],v.title,v.description,v.release_date.isoformat(),now(),v.price_cents))
     return {"id":gid}
 @app.put("/api/games/{gid}")
 def update_game(gid:str,v:Game,req:Request):
     u=user(req)
     with db() as c:
-        own(c,gid,u); c.execute("UPDATE games SET title=?,description=?,release_date=? WHERE id=?",(v.title,v.description,v.release_date.isoformat(),gid))
+        c.execute("BEGIN IMMEDIATE")
+        own(c,gid,u)
+        if v.price_cents and c.execute("SELECT 1 FROM releases WHERE game=? AND state='published'",(gid,)).fetchone():
+            raise HTTPException(409,"Ziehe veröffentlichte kostenlose Versionen zuerst zurück, bevor du einen Preis festlegst.")
+        c.execute("UPDATE games SET title=?,description=?,release_date=?,price_cents=? WHERE id=?",(v.title,v.description,v.release_date.isoformat(),v.price_cents,gid))
+    return {"ok":True}
+@app.get("/api/config")
+def config():
+    return {"max_upload":MAX_UPLOAD,"platform_max_upload":PLATFORM_MAX_UPLOAD,"payments_available":False}
+@app.get("/api/admin/games")
+def admin_games(req:Request):
+    require_admin(req)
+    with db() as c:
+        return [dict(r) for r in c.execute("""SELECT g.id,g.title,g.logo,g.banner,g.blocked,g.block_reason,g.price_cents,g.release_date,u.name AS owner_name,
+            (SELECT COUNT(*) FROM releases r WHERE r.game=g.id AND r.state='published') AS published_count
+            FROM games g JOIN users u ON g.owner=u.id WHERE g.deleted=0 ORDER BY g.created DESC""")]
+@app.get("/api/admin/games/{gid}/releases")
+def admin_game_releases(gid:str,req:Request):
+    u=require_admin(req)
+    with db() as c:
+        g=own(c,gid,u)
+        return {**dict(g),"releases":[{**dict(r),"findings":json.loads(r["findings"] or "[]")} for r in c.execute("SELECT * FROM releases WHERE game=? ORDER BY created DESC",(gid,))]}
+@app.post("/api/admin/games/{gid}/block")
+def block_game(gid:str,v:BlockRequest,req:Request):
+    require_admin(req)
+    reason=v.reason.strip()
+    if not reason: raise HTTPException(400,"Bitte einen Sperrgrund angeben.")
+    with db() as c:
+        if c.execute("UPDATE games SET blocked=1,block_reason=? WHERE id=? AND deleted=0",(reason,gid)).rowcount!=1:
+            raise HTTPException(404,"Spiel nicht gefunden.")
+    return {"ok":True}
+@app.post("/api/admin/games/{gid}/unblock")
+def unblock_game(gid:str,req:Request):
+    require_admin(req)
+    with db() as c:
+        if c.execute("UPDATE games SET blocked=0,block_reason=NULL WHERE id=? AND deleted=0",(gid,)).rowcount!=1:
+            raise HTTPException(404,"Spiel nicht gefunden.")
+    return {"ok":True}
+@app.delete("/api/games/{gid}")
+def delete_game(gid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        own(c,gid,u)
+        # Logical deletion cannot race an active scanner or upload; public access stops immediately.
+        c.execute("UPDATE games SET deleted=1 WHERE id=?",(gid,))
+        c.execute("DELETE FROM library WHERE game=?",(gid,))
+        c.execute("DELETE FROM wishlist WHERE game=?",(gid,))
     return {"ok":True}
 @app.put("/api/games/{gid}/image/{kind}")
 async def upload_image(gid:str,kind:str,req:Request):
@@ -249,13 +300,19 @@ def release(gid:str,v:Release,req:Request):
     rid=uid()
     with db() as c:
         own(c,gid,u)
-        if c.execute("SELECT count(*) FROM releases r JOIN games g ON g.id=r.game WHERE g.owner=? AND r.state IN ('awaiting','uploading','queued','scanning')",(u["id"],)).fetchone()[0]>=5: raise HTTPException(429,"Zu viele offene Uploads")
+        if c.execute("SELECT count(*) FROM releases r JOIN games g ON g.id=r.game WHERE g.owner=? AND g.deleted=0 AND r.state IN ('awaiting','uploading','queued','scanning')",(u["id"],)).fetchone()[0]>=5: raise HTTPException(429,"Zu viele offene Uploads")
         try: c.execute("INSERT INTO releases(id,game,version,platform,filename,source,target,entry,state,findings,sha,size,created,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",(rid,gid,v.version,v.platform,v.filename,rid,v.target,v.entry,"awaiting","[]",None,0,now()))
         except sqlite3.IntegrityError: raise HTTPException(409,"Version und Plattform existieren bereits. Verwende eine neue Versionsnummer.")
     return {"id":rid}
 @app.put("/api/releases/{rid}/upload")
 async def upload(rid:str,req:Request):
     u=user(req)
+    content_length=req.headers.get("content-length")
+    if content_length:
+        try: declared=int(content_length)
+        except ValueError: raise HTTPException(400,"Ungültige Dateigröße")
+        if declared>MAX_UPLOAD: raise HTTPException(413,"Datei überschreitet das aktuelle Scan- und Uploadlimit.")
+        if declared>0 and shutil.disk_usage(DATA).free-declared<1024**3: raise HTTPException(507,"Nicht genügend freier Serverspeicher.")
     with db() as c:
         r=c.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone()
         if not r: raise HTTPException(404,"Release nicht gefunden")
@@ -267,6 +324,7 @@ async def upload(rid:str,req:Request):
             async for chunk in req.stream():
                 total+=len(chunk)
                 if total>MAX_UPLOAD: raise HTTPException(413,"Datei zu groß")
+                if shutil.disk_usage(DATA).free-len(chunk)<1024**3: raise HTTPException(507,"Nicht genügend freier Serverspeicher.")
                 f.write(chunk)
         if total==0: raise HTTPException(400,"Datei leer")
         p.rename(DATA/"incoming"/rid)
@@ -280,9 +338,12 @@ async def upload(rid:str,req:Request):
 def publish(rid:str,req:Request):
     u=user(req)
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
         r=c.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone()
         if not r: raise HTTPException(404,"Release nicht gefunden")
-        own(c,r["game"],u)
+        g=own(c,r["game"],u)
+        if g["blocked"]: raise HTTPException(403,"Spiel von der Administration gesperrt.")
+        if g["price_cents"]: raise HTTPException(409,"Zahlungen sind noch nicht eingerichtet. Kostenpflichtige Spiele können nicht veröffentlicht werden.")
         if not u["admin"] and os.environ.get("MAGMA_SELF_PUBLISH","no")!="yes": raise HTTPException(403,"Bereit zur Freigabe durch einen Administrator.")
         if r["state"]!="ready" or not r["sha"] or not (DATA/"published"/rid).is_file(): raise HTTPException(409,"Keine bestandene Prüfung vorhanden")
         c.execute("UPDATE releases SET state='published',published_at=? WHERE id=? AND state='ready'",(now(),rid))
@@ -298,12 +359,12 @@ def revoke(rid:str,req:Request):
     return {"ok":True}
 @app.get("/api/artifact/{rid}")
 def artifact(rid:str):
-    with db() as c: r=c.execute("SELECT * FROM releases WHERE id=? AND state='published'",(rid,)).fetchone()
+    with db() as c: r=c.execute("SELECT r.* FROM releases r JOIN games g ON g.id=r.game WHERE r.id=? AND r.state='published' AND g.deleted=0 AND g.blocked=0 AND g.price_cents=0",(rid,)).fetchone()
     if not r: raise HTTPException(404,"Nicht verfügbar")
     return public_release(r)
 @app.get("/api/download/{rid}")
 def download(rid:str):
-    with db() as c: r=c.execute("SELECT * FROM releases WHERE id=? AND state='published'",(rid,)).fetchone()
+    with db() as c: r=c.execute("SELECT r.* FROM releases r JOIN games g ON g.id=r.game WHERE r.id=? AND r.state='published' AND g.deleted=0 AND g.blocked=0 AND g.price_cents=0",(rid,)).fetchone()
     if not r or not (DATA/"published"/rid).is_file(): raise HTTPException(404,"Nicht verfügbar")
     return FileResponse(DATA/"published"/rid,media_type="application/octet-stream",filename=r["filename"],headers={"X-Artifact-SHA256":r["sha"]})
 app.mount("/media",StaticFiles(directory=DATA/"images"),name="media")

@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#dialog'), modal=$('#modal');
-let account=null, page='home', catalog=[], owned=[], library=[], refreshTimer;
+let account=null, page='home', catalog=[], owned=[], library=[], refreshTimer,studioMode='choose';
+let platformConfig={max_upload:268435456,platform_max_upload:100000000000,payments_available:false};
 const stateNames={awaiting:'Upload ausstehend',uploading:'Wird hochgeladen',queued:'Prüfung geplant',scanning:'Sicherheitsprüfung läuft',ready:'Bereit zum Veröffentlichen',blocked:'Datei gesperrt',published:'Veröffentlicht',revoked:'Zurückgezogen'};
 const platforms={windows:'Windows',linux:'Linux',macos:'macOS',android:'Android',ios:'iOS',other:'Sonstige'};
 function elem(tag,attrs={},children=[]){let e=document.createElement(tag);for(const [k,v] of Object.entries(attrs)){if(k==='class')e.className=v;else if(k==='text')e.textContent=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(v!==null&&v!==undefined)e.setAttribute(k,v)}for(const c of children){if(c!==null&&c!==undefined)e.append(typeof c==='string'?document.createTextNode(c):c)}return e}
@@ -33,12 +34,109 @@ function showGame(g){
     elem('h3',{text:'Downloads'}),elem('div',{class:'files'},files)
   ].filter(Boolean));if(!dlg.open)dlg.showModal();
 }
-function showLogin(register=false){const n=elem('input',{required:'',autocomplete:'username',minlength:3,maxlength:32}), p=elem('input',{required:'',type:'password',minlength:10,maxlength:128,autocomplete:register?'new-password':'current-password'});const f=elem('form',{},[elem('label',{},['Benutzername',n]),elem('label',{},['Passwort',p]),elem('button',{type:'submit',text:register?'Registrieren':'Anmelden'}),btn(register?'Bereits ein Konto?':'Konto erstellen',()=>showLogin(!register),'ghost')]);f.addEventListener('submit',async e=>{e.preventDefault();try{account=await api(register?'/register':'/login','POST',{name:n.value,password:p.value});dlg.close();await render()}catch(e){error(e)}});modal.replaceChildren(elem('h2',{text:register?'Konto erstellen':'Anmelden'}),f);if(!dlg.open)dlg.showModal()}
-$('#account').onclick=()=>{if(!account){showLogin();return}modal.replaceChildren(elem('h2',{text:account.name}),elem('p',{text:account.admin?'Administrator':'Benutzerkonto',class:'muted'}),btn('Abmelden',async()=>{try{await api('/logout','POST');account=null;dlg.close();if(window.magmaDesktop)location.assign('/launcher.html');else go('home')}catch(e){error(e)}}));dlg.showModal()}
+function showLogin(register=false){const n=elem('input',{required:'',autocomplete:'username',minlength:3,maxlength:32}), p=elem('input',{required:'',type:'password',minlength:register?10:1,maxlength:128,autocomplete:register?'new-password':'current-password'});const f=elem('form',{},[elem('label',{},['Benutzername',n]),elem('label',{},['Passwort',p]),elem('button',{type:'submit',text:register?'Registrieren':'Anmelden'}),btn(register?'Bereits ein Konto?':'Konto erstellen',()=>showLogin(!register),'ghost')]);f.addEventListener('submit',async e=>{e.preventDefault();try{account=await api(register?'/register':'/login','POST',{name:n.value,password:p.value});dlg.close();await render()}catch(e){error(e)}});modal.replaceChildren(elem('h2',{text:register?'Konto erstellen':'Anmelden'}),f);if(!dlg.open)dlg.showModal()}
+$('#account').onclick=()=>{if(!account){showLogin();return}modal.replaceChildren(elem('h2',{text:account.name}),elem('p',{text:account.admin?'Administrator':'Benutzerkonto',class:'muted'}),...(window.magmaDesktop?[btn('Konto wechseln',()=>location.assign('/launcher.html'),'outline')]:[]),btn('Abmelden',async()=>{try{const name=account.name;await api('/logout','POST');await window.magmaDesktop?.forgetAccount?.(name).catch(()=>{});account=null;dlg.close();if(window.magmaDesktop)location.assign('/launcher.html');else go('home')}catch(e){error(e)}}));dlg.showModal()}
 function input(label,attrs,cls=''){const e=elem(attrs.type==='textarea'?'textarea':attrs.tag||'input',Object.fromEntries(Object.entries(attrs).filter(([k,v])=>k!=='tag'&&v!=='textarea')));return [elem('label',{class:cls},[label,e]),e]}
-function gameForm(g=null){let [lt,t]=input('Spielname',{required:'',maxlength:100}),[ld,d]=input('Beschreibung',{type:'textarea',maxlength:4000},'wide'),[lr,r]=input('Veröffentlichungsdatum',{type:'date',required:''}),[ll,l]=input('Logo (PNG/JPG/WEBP)',{type:'file',accept:'image/png,image/jpeg,image/webp'}),[lb,b]=input('Banner (PNG/JPG/WEBP)',{type:'file',accept:'image/png,image/jpeg,image/webp'});if(g){t.value=g.title;d.value=g.description;r.value=g.release_date}else r.value=new Date().toISOString().slice(0,10);let submit=elem('button',{type:'submit',text:g?'Speichern':'Spiel anlegen'});let f=elem('form',{class:'form-grid'},[lt,lr,ld,ll,lb,elem('div',{class:'wide'},[submit])]);f.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{let v={title:t.value,description:d.value,release_date:r.value};let id=g?g.id:(await api('/games','POST',v)).id;if(g)await api('/games/'+id,'PUT',v);for(let [kind,field] of [['logo',l],['banner',b]])if(field.files[0])await api('/games/'+id+'/image/'+kind,'PUT',field.files[0]);message('Spiel gespeichert');if(dlg.open)dlg.close();await render()}catch(e){error(e)}finally{submit.disabled=false}};return f}
-function releaseForm(g){const [lv,v]=input('Version',{required:'',placeholder:'1.0.0',maxlength:40}),ps=elem('select',{},Object.entries(platforms).map(([k,val])=>elem('option',{value:k,text:val}))),target=elem('select',{},[elem('option',{value:'original',text:'Originaldatei veröffentlichen'}),elem('option',{value:'exe',text:'Windows-ZIP → EXE-Installer'})]),[lf,f]=input('Spieldatei',{type:'file',required:'',accept:'.exe,.msi,.zip,.apk,.ipa,.deb,.rpm,.appimage,.dmg,.pkg'}),[le,en]=input('Startdatei in ZIP (z. B. Game.exe)',{placeholder:'Game.exe'});le.hidden=true;target.onchange=()=>{le.hidden=target.value!=='exe';en.required=target.value==='exe';if(en.required)ps.value='windows'};let submit=elem('button',{type:'submit',text:'Upload & automatisch prüfen'}),form=elem('form',{class:'form-grid'},[lv,elem('label',{},['Plattform',ps]),elem('label',{},['MAGMA Builder',target]),lf,le,elem('div',{class:'wide'},[submit,elem('p',{class:'muted tiny',text:'Max. 512 MB bei Standardkonfiguration. Der Release ist bis zum bestandenen Scan nicht öffentlich.'})])]);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;submit.textContent='Upload läuft…';try{let file=f.files[0],r=await api('/games/'+g.id+'/releases','POST',{version:v.value,platform:ps.value,filename:file.name,target:target.value,entry:en.value});await api('/releases/'+r.id+'/upload','PUT',file);message('Upload beendet · Prüfung geplant');await render()}catch(e){error(e)}finally{submit.disabled=false;submit.textContent='Upload & automatisch prüfen'}};return form}
-function releaseRow(r){return elem('div',{class:'release'},[elem('div',{class:'release-head'},[elem('strong',{text:r.filename+' · '+r.version+' · '+(platforms[r.platform]||r.platform)}),elem('span',{class:'status '+r.state,text:stateNames[r.state]||r.state})]),...r.findings.map(x=>elem('div',{class:'report'},[elem('strong',{text:'Betroffene Datei: '+x.file}),elem('p',{text:'Grund: '+x.reason})])),r.ai_summary?elem('p',{class:'muted tiny',text:'KI-Einschätzung: '+r.ai_summary}):null,r.sha?elem('code',{class:'muted tiny',text:'SHA-256: '+r.sha}):null,elem('div',{class:'actions'},[r.state==='ready'?btn('Veröffentlichen',async()=>{try{await api('/releases/'+r.id+'/publish','POST');await render();message('Veröffentlicht')}catch(e){error(e)}}):null,['ready','published'].includes(r.state)?btn('Zurückziehen',async()=>{try{await api('/releases/'+r.id+'/revoke','POST');await render()}catch(e){error(e)}},'ghost small'):null])])}
+function priceFields(g=null){
+ const [typeLabel,type]=input('Verkaufsmodell',{tag:'select'});type.append(elem('option',{value:'free',text:'Kostenlos'}),elem('option',{value:'paid',text:'Kostenpflichtig'}));
+ const [priceLabel,price]=input('Preis in Euro',{type:'number',min:'0.01',max:'10000',step:'0.01',placeholder:'4.99'});
+ const notice=elem('p',{class:'muted tiny wide',text:'Für kostenpflichtige Spiele ist ein verbundenes Händlerkonto (z. B. PayPal) nötig. Zahlungsabwicklung noch nicht eingerichtet; Veröffentlichung bleibt bis dahin gesperrt.'});
+ type.value=g?.price_cents?'paid':'free';if(g?.price_cents)price.value=(g.price_cents/100).toFixed(2);
+ const change=()=>{priceLabel.hidden=type.value!=='paid';price.required=type.value==='paid';notice.hidden=type.value!=='paid'};
+ type.onchange=change;change();return {nodes:[typeLabel,priceLabel,notice],value:()=>type.value==='paid'?Math.round(Number(price.value)*100):0};
+}
+function gameFields(g=null){
+ const [lt,t]=input('Spielname',{required:'',maxlength:100,placeholder:'Name deines Spiels'}),[ld,d]=input('Beschreibung',{type:'textarea',maxlength:4000},'wide'),[lr,r]=input('Veröffentlichungsdatum',{type:'date',required:''}),[ll,l]=input('Logo (PNG/JPG/WEBP)',{type:'file',accept:'image/png,image/jpeg,image/webp'}),[lb,b]=input('Banner (PNG/JPG/WEBP)',{type:'file',accept:'image/png,image/jpeg,image/webp'});
+ if(g){t.value=g.title;d.value=g.description;r.value=g.release_date;if(g.logo)ll.append(elem('img',{src:g.logo,class:'mod-game-logo',alt:'Aktuelles Logo'}));if(g.banner)lb.append(elem('img',{src:g.banner,class:'detail-banner',alt:'Aktuelles Banner'}))}else r.value=new Date().toISOString().slice(0,10);
+ const pricing=priceFields(g);
+ return {nodes:[lt,lr,ld,ll,lb,...pricing.nodes],value:()=>({title:t.value,description:d.value,release_date:r.value,price_cents:pricing.value()}),images:[['logo',l],['banner',b]]};
+}
+function releaseFields(forced=null){
+ const [lv,v]=input('Version',{required:'',placeholder:'1.0.0',maxlength:40,value:'1.0.0'});
+ const ps=elem('select',{},Object.entries(platforms).map(([k,val])=>elem('option',{value:k,text:val})));ps.value='windows';
+ const target=elem('select',{},[elem('option',{value:'original',text:'Vorhandene Datei veröffentlichen'}),elem('option',{value:'exe',text:'Windows-ZIP → EXE-Installer'})]);
+ const [lf,f]=input('Spieldatei',{type:'file',required:'',accept:'.exe,.msi,.zip,.apk,.ipa,.deb,.rpm,.appimage,.dmg,.pkg'},'wide');
+ const [le,en]=input('EXE-Startdatei in der ZIP',{placeholder:'Game.exe',maxlength:200},'wide');
+ const platformLabel=elem('label',{},['Plattform',ps]),targetLabel=elem('label',{},['Dateityp / Builder',target]);
+ if(forced) {target.value=forced;targetLabel.hidden=true}
+ const refresh=()=>{const builder=target.value==='exe';le.hidden=!builder;en.required=builder;ps.disabled=builder;if(builder)ps.value='windows';f.accept=builder?'.zip':'.exe,.msi,.zip,.apk,.ipa,.deb,.rpm,.appimage,.dmg,.pkg';lf.firstChild.textContent=builder?'Windows-Spiel als ZIP':'Spieldatei (z. B. EXE, APK, IPA oder DEB)'};
+ target.onchange=refresh;refresh();
+ return {nodes:[lv,platformLabel,targetLabel,lf,le,elem('p',{class:'muted tiny wide',text:'Aktuelles Upload- und Prüfmaximum: '+size(platformConfig.max_upload)+'. Jede Version wird geprüft, bevor sie veröffentlicht werden kann.'})],file:f,meta:()=>({version:v.value,platform:ps.value,filename:f.files[0]?.name||'',target:target.value,entry:en.value})};
+}
+function validateUpload(file){if(!file||!file.size)throw Error('Bitte eine nicht leere Datei auswählen.');if(file.size>platformConfig.max_upload)throw Error('Die Datei überschreitet das aktuelle Limit von '+size(platformConfig.max_upload)+'.');if(!/^[A-Za-z0-9][A-Za-z0-9._ -]{0,159}$/.test(file.name))throw Error('Bitte einen Dateinamen ohne Sonderzeichen verwenden.')}
+async function uploadRelease(gid,fields){let file=fields.file.files[0];validateUpload(file);const r=await api('/games/'+gid+'/releases','POST',fields.meta());await api('/releases/'+r.id+'/upload','PUT',file)}
+function gameForm(g=null,mode='publish'){
+ const fields=gameFields(g), release=(!g?releaseFields(mode==='builder'?'exe':'original'):null), submit=elem('button',{type:'submit',text:g?'Änderungen speichern':mode==='builder'?'ZIP hochladen & EXE bauen':'Spiel hochladen & automatisch prüfen'});
+ const form=elem('form',{class:'form-grid'},[...fields.nodes,...(release?[elem('h2',{class:'wide',text:mode==='builder'?'Windows-EXE erstellen':'Erste Spielversion'}),...release.nodes]:[]),elem('div',{class:'wide'},[submit])]);
+ let gid=g?.id||null;
+ form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;const original=submit.textContent;submit.textContent='Wird gespeichert…';try{
+   if(release)validateUpload(release.file.files[0]);const data=fields.value();
+   if(gid)await api('/games/'+gid,'PUT',data);else gid=(await api('/games','POST',data)).id;
+   for(const [kind,field] of fields.images)if(field.files[0])await api('/games/'+gid+'/image/'+kind,'PUT',field.files[0]);
+   if(release){submit.textContent='Datei wird hochgeladen…';await uploadRelease(gid,release)}
+   message(release?'Upload abgeschlossen – Prüfung geplant.':'Spiel gespeichert.');if(dlg.open)dlg.close();studioMode='choose';if(page==='studio')await render();
+ }catch(err){if(!g&&gid){message('Spielentwurf gespeichert. '+err.message+' – Du kannst den Upload unter Veröffentlichungen fortsetzen.');studioMode='choose';if(page==='studio')await render();}else error(err)}finally{submit.disabled=false;submit.textContent=original}};
+ return form;
+}
+function releaseForm(g,mode=null){
+ const fields=releaseFields(mode),submit=elem('button',{type:'submit',text:mode==='exe'?'EXE bauen & prüfen':'Upload & automatisch prüfen'}),form=elem('form',{class:'form-grid'},[...fields.nodes,elem('div',{class:'wide'},[submit])]);
+ form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{submit.textContent='Upload läuft…';await uploadRelease(g.id,fields);message('Upload abgeschlossen – Prüfung geplant.');await render()}catch(err){error(err);await render()}finally{submit.disabled=false;submit.textContent='Upload & automatisch prüfen'}};return form;
+}
+function retryUpload(r){
+ const [label,file]=input('Datei erneut auswählen: '+r.filename,{type:'file',required:'',accept:'.'+r.filename.split('.').pop()}),submit=elem('button',{type:'submit',text:'Upload fortsetzen'}),form=elem('form',{class:'retry-upload'},[label,submit]);
+ form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const f=file.files[0];validateUpload(f);if(f.name!==r.filename)throw Error('Bitte die Datei mit dem ursprünglichen Dateinamen auswählen.');await api('/releases/'+r.id+'/upload','PUT',f);message('Upload abgeschlossen – Prüfung geplant.');await render()}catch(err){error(err)}finally{submit.disabled=false}};return form;
+}
+function releaseRow(r,g){
+ const available=r.state==='ready'&&!g?.blocked&&!g?.price_cents;
+ return elem('div',{class:'release'},[
+   elem('div',{class:'release-head'},[elem('strong',{text:r.filename+' · '+r.version+' · '+(platforms[r.platform]||r.platform)}),elem('span',{class:'status '+r.state,text:stateNames[r.state]||r.state})]),
+   ...r.findings.map(x=>elem('div',{class:'report'},[elem('strong',{text:'Betroffene Datei: '+x.file}),elem('p',{text:'Grund: '+x.reason})])),
+   r.ai_summary?elem('p',{class:'muted tiny',text:'KI-Einschätzung: '+r.ai_summary}):null,r.sha?elem('code',{text:'SHA-256: '+r.sha}):null,
+   r.state==='awaiting'?retryUpload(r):null,
+   r.state==='ready'&&g?.price_cents?elem('p',{class:'muted tiny',text:'Veröffentlichung wartet auf Zahlungsanbindung.'}):null,
+   elem('div',{class:'actions'},[available?btn('Veröffentlichen',async()=>{try{await api('/releases/'+r.id+'/publish','POST');if(dlg.open)dlg.close();await render();message('Veröffentlicht')}catch(e){error(e)}}):null,['ready','published'].includes(r.state)?btn('Zurückziehen',async()=>{try{await api('/releases/'+r.id+'/revoke','POST');if(dlg.open)dlg.close();await render()}catch(e){error(e)}},'ghost small'):null])
+ ]);
+}
+function confirmDeleteGame(g){
+ modal.replaceChildren(elem('h2',{text:g.title+' löschen?'}),elem('p',{class:'muted',text:'Alle Versionen werden sofort vom Store und von den Download-Endpunkten entfernt.'}),btn('Spiel endgültig entfernen',async()=>{try{await api('/games/'+g.id,'DELETE');dlg.close();message('Spiel entfernt.');await render()}catch(e){error(e)}},'danger'),btn('Abbrechen',()=>dlg.close(),'outline'));if(!dlg.open)dlg.showModal()
+}
+function blockGame(g){
+ const reason=elem('textarea',{required:'',placeholder:'Sperrgrund',maxlength:300});
+ const submit=elem('button',{type:'submit',class:'danger',text:'Spiel sperren'});
+ const form=elem('form',{},[elem('label',{},['Sperrgrund',reason]),submit]);form.onsubmit=async e=>{e.preventDefault();if(!reason.value.trim())return;try{await api('/admin/games/'+g.id+'/block','POST',{reason:reason.value});dlg.close();message('Spiel gesperrt.');await render()}catch(err){error(err)}};
+ modal.replaceChildren(elem('h2',{text:g.title+' sperren?'}),elem('p',{class:'muted',text:'Das Spiel verschwindet aus dem Store. Bestehende Downloadlinks werden gesperrt.'}),form);if(!dlg.open)dlg.showModal();
+}
+async function reviewGame(g){
+ try{const detail=await api('/admin/games/'+g.id+'/releases');modal.replaceChildren(elem('h2',{text:detail.title+' · Versionen'}),...detail.releases.map(r=>releaseRow(r,detail)),...(!detail.releases.length?[elem('p',{class:'muted',text:'Noch keine Versionen vorhanden.'})]:[]));if(!dlg.open)dlg.showModal()}catch(e){error(e)}
+}
+async function renderGameAdmin(){
+ if(!account?.admin){main.replaceChildren(elem('div',{class:'empty',text:'Nur Administratoren.'}));return}
+ const games=await api('/admin/games');if(page!=='game-admin')return;
+ const q=elem('input',{class:'search',placeholder:'Spiel oder Besitzer suchen…','aria-label':'Spiele suchen'}),list=elem('div',{class:'users-list'});
+ function draw(){const filtered=games.filter(g=>(g.title+' '+g.owner_name).toLowerCase().includes(q.value.toLowerCase()));list.replaceChildren(...filtered.map(g=>elem('div',{class:'user-row'},[g.logo?elem('img',{class:'mod-game-logo',src:g.logo,alt:''}):elem('span',{class:'avatar',text:g.title[0]||'M'}),elem('div',{class:'user-meta'},[elem('strong',{text:g.title}),elem('div',{class:'muted tiny',text:'Besitzer: '+g.owner_name+' · '+g.published_count+' veröffentlichte Version(en)'}),g.blocked?elem('div',{class:'muted tiny',text:'Sperrgrund: '+g.block_reason}):null]),elem('span',{class:'status '+(g.blocked?'blocked':'ready'),text:g.blocked?'Gesperrt':'Aktiv'}),btn('Versionen',()=>reviewGame(g),'outline small'),g.blocked?btn('Entsperren',async()=>{try{await api('/admin/games/'+g.id+'/unblock','POST');message('Spiel entsperrt.');await render()}catch(e){error(e)}},'ghost small'):btn('Sperren',()=>blockGame(g),'outline small'),btn('Löschen',()=>confirmDeleteGame(g),'danger small')])));if(!filtered.length)list.append(elem('div',{class:'empty',text:'Keine Spiele gefunden.'}))}
+ q.oninput=draw;main.replaceChildren(elem('h1',{text:'Game-Admin'}),titleBar(games.length+' Spiele',q),list);draw();
+}
+function studioTile(title,description,icon,mode){
+ const b=elem('button',{type:'button',class:'studio-action'},[elem('span',{class:'option-icon','aria-hidden':'true',text:icon}),elem('strong',{text:title}),elem('span',{class:'muted',text:description})]);b.onclick=()=>{studioMode=mode;render()};return b;
+}
+async function renderStudio(){
+ const [games,config]=await Promise.all([api('/studio'),api('/config')]);if(page!=='studio')return;owned=games;platformConfig=config;
+ const selection=studioMode==='choose';
+ const nodes=[elem('h1',{text:'Developer Studio'})];
+ if(selection){nodes.push(elem('div',{class:'section-head'},[elem('h2',{text:'Was möchtest du machen?'})]),elem('div',{class:'studio-options'},[studioTile('EXE-BUILDER','Windows-Spiel als ZIP hochladen und einen EXE-Installer erstellen.','EXE','builder'),studioTile('SPIEL VERÖFFENTLICHEN','Vorhandene EXE oder andere Spieldatei hochladen und zur Freigabe einreichen.','↑','publish')]))}
+ else{nodes.push(elem('div',{class:'section-head'},[elem('h2',{text:studioMode==='builder'?'EXE-Builder':'Spiel veröffentlichen'}),btn('← Zurück',()=>{studioMode='choose';render()},'outline small')]),elem('div',{class:'panel'},[elem('h2',{text:studioMode==='builder'?'Neues Spiel aus ZIP erstellen':'Neues Spiel und erste Version'}),studioMode==='builder'?elem('p',{class:'muted',text:'Die ZIP muss ein bereits fertiges Windows-Spiel mit EXE-Startdatei enthalten. Der Builder erstellt einen Installer, keine Portierung.'}):null,gameForm(null,studioMode)]))}
+ nodes.push(titleBar('Deine Veröffentlichungen',btn('Status aktualisieren',render,'outline small')));
+ if(!owned.length)nodes.push(elem('div',{class:'empty',text:'Noch keine Spielentwürfe vorhanden.'}));
+ for(const g of owned)nodes.push(elem('section',{class:'panel'},[
+   elem('div',{class:'release-head'},[elem('div',{class:'row'},[g.logo?elem('img',{class:'mod-game-logo',src:g.logo,alt:''}):null,elem('h2',{text:g.title})]),elem('div',{class:'actions'},[btn('Bearbeiten',()=>{modal.replaceChildren(elem('h2',{text:'Spiel bearbeiten'}),gameForm(g));dlg.showModal()},'ghost small'),btn('Löschen',()=>confirmDeleteGame(g),'danger small')])]),
+   g.banner?elem('img',{class:'detail-banner',src:g.banner,alt:'Spielbanner'}):null,
+   elem('div',{class:'muted tiny',text:'Release: '+fmt(g.release_date)+' · '+(g.price_cents?(g.price_cents/100).toLocaleString('de-DE',{style:'currency',currency:'EUR'}):'Kostenlos')}),
+   g.blocked?elem('div',{class:'report'},[elem('strong',{text:'Spiel gesperrt'}),elem('p',{text:'Grund: '+(g.block_reason||'Administration')})]):null,
+   ...g.releases.map(r=>releaseRow(r,g)),elem('details',{},[elem('summary',{text:studioMode==='builder'?'EXE für dieses Spiel bauen':'Neue Version oder Datei hochladen'}),releaseForm(g,studioMode==='builder'?'exe':null)])
+ ]));
+ main.replaceChildren(...nodes);
+ if(selection&&owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state))))refreshTimer=setTimeout(()=>{if(!dlg.open&&!main.querySelector('input:focus,textarea:focus,select:focus')&&!main.querySelector('details[open]'))render()},2000);
+}
 function adminCreateForm(){
  const name=elem('input',{required:'',minlength:'3',maxlength:'32',autocomplete:'off',placeholder:'ADMINNAME'});
  const password=elem('input',{required:'',type:'password',minlength:'12',maxlength:'128',autocomplete:'new-password',placeholder:'Temporäres Adminpasswort'});
@@ -48,14 +146,31 @@ function adminCreateForm(){
  form.onsubmit=async e=>{e.preventDefault();if(password.value!==confirm.value){message('Passwörter stimmen nicht überein.');return}submit.disabled=true;try{const result=await api('/admin/users/create-admin','POST',{name:name.value,password:password.value});password.value=confirm.value='';dlg.close();message('Admin '+result.name+' erstellt');await render()}catch(e){error(e)}finally{submit.disabled=false}};
  modal.replaceChildren(elem('h2',{text:'Administrator hinzufügen'}),form);dlg.showModal();
 }
+function appearancePanel(){
+ const prefs=window.MagmaPreferences, values=prefs.get();
+ const settings=[
+  ['style','Design',[['modern','Modern'],['classic','Classic'],['glass','Glass']]],
+  ['mode','Farbmodus',[['dark','Dark Mode'],['light','Light Mode'],['system','Systemeinstellung']]],
+  ['accent','Akzentfarbe',[['magma','Magma Rot'],['violet','Violett'],['ocean','Ocean Blau'],['forest','Forest Grün']]],
+  ['text','Schriftgröße',[['small','Klein'],['normal','Normal'],['large','Groß']]],
+  ['density','Menü- und Buttonabstand',[['comfortable','Komfortabel'],['compact','Kompakt']]],
+  ['cards','Größe der Spielekarten',[['small','Klein'],['medium','Mittel'],['large','Groß']]],
+  ['contrast','Kontrast',[['normal','Normal'],['high','Hoch']]],
+  ['intensity','Lava-Partikelstärke',[['low','Niedrig'],['medium','Mittel'],['high','Hoch']]],
+  ['motion','Animationen',[['system','Systemeinstellung beachten'],['reduced','Bewegungen reduzieren']]]
+ ];
+ const controls=settings.map(([key,title,opts])=>{const sel=elem('select',{},opts.map(([val,label])=>elem('option',{value:val,text:label})));sel.value=values[key];sel.onchange=()=>prefs.set(key,sel.value);return elem('label',{},[title,sel])});
+ const toggle=elem('input',{type:'checkbox'});toggle.checked=values.effects;toggle.onchange=()=>prefs.set('effects',toggle.checked);
+ return elem('section',{class:'panel'},[elem('h2',{text:'Aussehen und Anzeige'}),elem('div',{class:'settings-grid'},controls),elem('label',{class:'setting-check'},[elem('span',{},[elem('strong',{text:'Animierter Hintergrund'}),elem('span',{class:'muted tiny',text:'Mausbeleuchtung und aufsteigende Lava-Partikel.'})]),toggle]),elem('p',{class:'muted tiny',text:'Diese Einstellungen werden auf diesem Gerät gespeichert. Bei reduzierter Bewegung bleiben Partikel ausgeschaltet.'}),btn('Design zurücksetzen',()=>{prefs.reset();render()},'outline small')]);
+}
 async function renderSettings(){
  const current=elem('input',{type:'password',required:'',autocomplete:'current-password',maxlength:'128'});
  const next=elem('input',{type:'password',required:'',autocomplete:'new-password',minlength:'12',maxlength:'128'});
  const confirm=elem('input',{type:'password',required:'',autocomplete:'new-password',minlength:'12',maxlength:'128'});
  const submit=elem('button',{type:'submit',text:'Passwort ändern'});
  const form=elem('form',{class:'settings-form'},[elem('label',{},['Aktuelles Passwort',current]),elem('label',{},['Neues Passwort (mindestens 12 Zeichen)',next]),elem('label',{},['Neues Passwort wiederholen',confirm]),submit]);
- form.onsubmit=async e=>{e.preventDefault();if(next.value!==confirm.value){message('Passwörter stimmen nicht überein.');return}submit.disabled=true;try{await api('/account/password','POST',{current_password:current.value,new_password:next.value});current.value=next.value=confirm.value='';account=null;message('Passwort geändert. Bitte erneut anmelden.');if(window.magmaDesktop)location.replace('/launcher.html');else{go('home');showLogin()}}catch(e){current.value=next.value=confirm.value='';error(e)}finally{submit.disabled=false}};
- main.replaceChildren(elem('h1',{text:'Einstellungen'}),elem('div',{class:'panel'},[elem('h2',{text:account.must_change_password?'Temporäres Passwort ändern':'Passwort ändern'}),elem('p',{class:'muted',text:account.must_change_password?'Du musst zuerst dein temporäres Passwort ändern, bevor du dein Konto verwenden kannst.':'Nach der Änderung werden alle aktiven Sitzungen beendet.'}),form]));
+ form.onsubmit=async e=>{e.preventDefault();if(next.value!==confirm.value){message('Passwörter stimmen nicht überein.');return}submit.disabled=true;try{await api('/account/password','POST',{current_password:current.value,new_password:next.value});await window.magmaDesktop?.forgetAccount?.(account.name).catch(()=>{});current.value=next.value=confirm.value='';account=null;message('Passwort geändert. Bitte erneut anmelden.');if(window.magmaDesktop)location.replace('/launcher.html');else{go('home');showLogin()}}catch(e){current.value=next.value=confirm.value='';error(e)}finally{submit.disabled=false}};
+ main.replaceChildren(elem('h1',{text:'Einstellungen'}),...(!account.must_change_password?[appearancePanel()]:[]),elem('div',{class:'panel'},[elem('h2',{text:account.must_change_password?'Temporäres Passwort ändern':'Passwort ändern'}),elem('p',{class:'muted',text:account.must_change_password?'Du musst zuerst dein temporäres Passwort ändern, bevor du dein Konto verwenden kannst.':'Nach der Änderung werden alle aktiven Sitzungen beendet.'}),form]));
 }
 async function renderAdmin(){
  if(!account?.admin){main.replaceChildren(elem('div',{class:'empty',text:'Nur Administratoren.'}));return}
@@ -76,8 +191,8 @@ async function renderWishlist(){
     const c=card(game);c.querySelector('.actions').append(btn('Entfernen',async()=>{try{await api('/wishlist/'+game.id,'DELETE');await render()}catch(e){error(e)}},'ghost small'));return c;
  })):elem('div',{class:'empty',text:'Noch keine Spiele auf deiner Wunschliste. Füge Spiele aus dem Store hinzu.'}));
 }
-async function render(){clearTimeout(refreshTimer);if(account?.must_change_password&&page!=='settings'){page='settings';location.hash='settings'}document.querySelectorAll('nav button[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));document.querySelector('[data-page=admin]').hidden=!account?.admin||account.must_change_password;$('#account').textContent=account?account.name:'Anmelden';try{if(page==='home'||page==='store'){catalog=await api('/catalog');if(page==='home')main.replaceChildren(hero(catalog[0]),titleBar('Neu im Store',btn('Alle Spiele',()=>go('store'),'outline small')),listing(catalog));else{let q=elem('input',{class:'search',placeholder:'Spiele suchen…','aria-label':'Suche'}),out=listing(catalog);q.oninput=()=>{let next=listing(catalog.filter(g=>(g.title+' '+g.description).toLowerCase().includes(q.value.toLowerCase())));out.replaceWith(next);out=next};main.replaceChildren(elem('h1',{text:'Store'}),titleBar(catalog.length+' Spiele',q),out)}}else if(!account){main.replaceChildren(elem('div',{class:'empty'},[elem('h2',{text:'Anmelden erforderlich'}),elem('p',{text:'Melde dich an, um diesen Bereich zu nutzen.'}),btn('Anmelden',()=>showLogin())]))}else if(page==='settings'){await renderSettings()}else if(page==='admin'){await renderAdmin()}else if(page==='wishlist'){await renderWishlist()}else if(page==='library'){library=await api('/library');main.replaceChildren(elem('h1',{text:'Meine Bibliothek'}),titleBar(library.length+' Spiele'),listing(library,true))}else if(page==='studio'){owned=await api('/studio');main.replaceChildren(elem('h1',{text:account.admin?'Developer Studio · Administration':'Developer Studio'}),elem('div',{class:'panel'},[elem('h2',{text:'Neues Spiel'}),gameForm()]),titleBar('Veröffentlichungen',btn('Status aktualisieren',render,'outline small')),...owned.map(g=>elem('section',{class:'panel'},[elem('div',{class:'release-head'},[elem('h2',{text:g.title}),btn('Bearbeiten',()=>{modal.replaceChildren(elem('h2',{text:'Spiel bearbeiten'}),gameForm(g));dlg.showModal()},'ghost small')]),elem('div',{class:'muted tiny',text:'Release: '+fmt(g.release_date)}),...g.releases.map(releaseRow),elem('details',{},[elem('summary',{text:'Neue Version oder Datei hochladen'}),releaseForm(g)])])));if(owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state))))refreshTimer=setTimeout(()=>{if(!dlg.open&&!main.querySelector('input:focus,textarea:focus,select:focus')&&!main.querySelector('details[open]'))render()},5000)}}catch(e){main.replaceChildren(elem('div',{class:'empty',text:e.message}));error(e)}}
-function go(p){if(account?.must_change_password)p='settings';if(!['home','store','library','wishlist','studio','admin','settings'].includes(p))p='home';page=p;location.hash=p;render()}
+async function render(){clearTimeout(refreshTimer);if(account?.must_change_password&&page!=='settings'){page='settings';location.hash='settings'}document.querySelectorAll('nav button[data-page]').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelector('[data-page=admin]').hidden=!account?.admin||account.must_change_password;document.querySelector('[data-page=game-admin]').hidden=!account?.admin||account.must_change_password;$('#account-name').textContent=account?account.name:'Anmelden';$('#account').title=account?account.name:'Anmelden';try{if(page==='home'||page==='store'){catalog=await api('/catalog');if(page==='home')main.replaceChildren(hero(catalog[0]),titleBar('Neu im Store',btn('Alle Spiele',()=>go('store'),'outline small')),listing(catalog));else{let q=elem('input',{class:'search',placeholder:'Spiele suchen…','aria-label':'Suche'}),out=listing(catalog);q.oninput=()=>{let next=listing(catalog.filter(g=>(g.title+' '+g.description).toLowerCase().includes(q.value.toLowerCase())));out.replaceWith(next);out=next};main.replaceChildren(elem('h1',{text:'Store'}),titleBar(catalog.length+' Spiele',q),out)}}else if(!account){main.replaceChildren(elem('div',{class:'empty'},[elem('h2',{text:'Anmelden erforderlich'}),elem('p',{text:'Melde dich an, um diesen Bereich zu nutzen.'}),btn('Anmelden',()=>showLogin())]))}else if(page==='settings'){await renderSettings()}else if(page==='admin'){await renderAdmin()}else if(page==='wishlist'){await renderWishlist()}else if(page==='library'){library=await api('/library');main.replaceChildren(elem('h1',{text:'Meine Bibliothek'}),titleBar(library.length+' Spiele'),listing(library,true))}else if(page==='game-admin'){await renderGameAdmin()}else if(page==='studio'){await renderStudio()}}catch(e){main.replaceChildren(elem('div',{class:'empty',text:e.message}));error(e)}}
+function go(p){if(account?.must_change_password)p='settings';if(!['home','store','library','wishlist','studio','admin','settings','game-admin'].includes(p))p='home';if(p==='studio')studioMode='choose';page=p;location.hash=p;render()}
 document.querySelectorAll('nav button[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));window.addEventListener('hashchange',()=>{let p=location.hash.slice(1)||'home';if(p!==page)go(p)});(async()=>{try{account=await api('/me')}catch{}if(window.magmaDesktop&&!account){location.replace('/launcher.html');return}go(location.hash.slice(1)||'home')})();
 
 if(window.magmaDesktop){
