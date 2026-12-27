@@ -27,6 +27,26 @@ with tempfile.TemporaryDirectory() as tmp:
             page.wait_for_url(origin+"/#home")
             page.get_by_role("heading",name="MAGMA GAMES",exact=True).wait_for()
             page.screenshot(path="qa-home.png")
+            # Use two harmless UI-only catalog fixtures. No release/database gate is changed.
+            demo=[{"id":"qa1","title":"QA Aurora","description":"Example space adventure","release_date":"2027-01-02","logo":"/icon.png","banner":"/magma-hero.webp","price_cents":0,"releases":[{"id":"qaw","platform":"windows","version":"1.0","filename":"example.zip","size":1000,"sha256":"0"*64}]},
+                  {"id":"qa2","title":"QA Ember","description":"Example racing game","release_date":"2027-01-01","logo":None,"banner":None,"price_cents":0,"releases":[{"id":"qal","platform":"linux","version":"1.0","filename":"example.zip","size":1000,"sha256":"0"*64}]}]
+            page.route("**/api/catalog",lambda route:route.fulfill(json=demo))
+            page.reload()
+            page.get_by_role("heading",name="QA Aurora",exact=True,level=1).wait_for()
+            page.get_by_role("button",name="Nächstes Spiel").click()
+            page.get_by_role("heading",name="QA Ember",exact=True,level=1).wait_for()
+            page.get_by_label("Store durchsuchen").fill("Aurora")
+            page.get_by_role("button",name="Suchen",exact=True).click()
+            page.get_by_role("heading",name="1 Spiel",exact=True).wait_for()
+            page.get_by_label("Plattform filtern").select_option("linux")
+            page.get_by_text("Keine Spiele entsprechen deiner Suche.",exact=True).wait_for()
+            page.get_by_role("button",name="Filter zurücksetzen").click()
+            page.get_by_role("heading",name="2 Spiele",exact=True).wait_for()
+            page.screenshot(path="qa-store.png")
+            page.unroute("**/api/catalog")
+            page.locator("nav").get_by_role("button",name="Home",exact=True).click()
+            page.get_by_role("heading",name="MAGMA GAMES",exact=True).wait_for()
+
             page.goto(origin+"/launcher.html")
             page.get_by_role("heading",name="Mit welchem Nutzer möchtest du dich anmelden?").wait_for()
             page.screenshot(path="qa-profiles.png")
@@ -53,6 +73,11 @@ with tempfile.TemporaryDirectory() as tmp:
             page.get_by_role("button",name="Einstellungen").click()
             page.get_by_label("Design",exact=True).select_option("glass")
             page.get_by_label("Farbmodus").select_option("light")
+            page.get_by_label("Spieleansicht").select_option("list")
+            page.get_by_label("Seitenmenü").select_option("compact")
+            assert page.locator("html").get_attribute("data-layout")=="list"
+            assert page.locator("html").get_attribute("data-sidebar")=="compact"
+            page.get_by_label("Seitenmenü").select_option("wide")
             assert page.locator("html").get_attribute("data-style")=="glass"
             assert page.locator("html").get_attribute("data-color")=="light"
             page.get_by_label("Animierter Hintergrund",exact=False).check()

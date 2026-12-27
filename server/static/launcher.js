@@ -7,7 +7,7 @@ function readProfiles(){try{const p=JSON.parse(localStorage.getItem(key)||'[]');
 function remember(name){profiles=[name,...profiles.filter(n=>n.toLowerCase()!==name.toLowerCase())].slice(0,12);try{localStorage.setItem(key,JSON.stringify(profiles))}catch{}}
 async function request(path,body){const options={credentials:'same-origin',cache:'no-store'};if(body){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}const r=await fetch('/api'+path,options);const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{data=null}if(!r.ok){if(data?.detail?.code==='ACCOUNT_BLOCKED')window.MagmaSession?.show(data.detail.reason,false);throw Error(typeof data?.detail==='string'?data.detail:'Anmeldung fehlgeschlagen ('+r.status+')')}return data}
 function clearError(){errorEl.textContent=''}
-function enter(){location.replace(current?.must_change_password?'/#settings':'/#home')}
+function enter(){location.replace(current?.must_change_password?'/#settings':'/#'+(window.MagmaPreferences?.get().startup||'home'))}
 async function selectAccount(name){
  if(current&&current.name.toLowerCase()===name.toLowerCase()){enter();return}
  clearError();

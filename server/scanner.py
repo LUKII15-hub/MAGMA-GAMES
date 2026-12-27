@@ -1,5 +1,5 @@
 """Release worker: files are inspected, never executed. Fails closed."""
-import os, json, shutil, subprocess, tempfile, time, stat, zipfile, re, urllib.request
+import os, json, shutil, subprocess, tempfile, time, stat, zipfile, re, urllib.request, queue, threading
 from pathlib import Path, PurePosixPath
 from core import *
 MAX_EXPANDED=int(os.environ.get("MAGMA_MAX_EXPANDED",str(1024**3)))
@@ -46,11 +46,17 @@ def extract_zip(path,where,display,budget,depth=0,mapping=None):
     except (OSError,ValueError,RuntimeError,zipfile.BadZipFile,NotImplementedError):
         raise Blocked(display,"Archiv beschädigt oder nicht lesbar")
     return where
+def scan_command(path):
+    conf=os.environ.get("MAGMA_CLAMD_CONFIG")
+    if conf and shutil.which("clamdscan"):
+        return ["clamdscan","--config-file="+conf,"--infected","--no-summary","--stdout",str(path)]
+    if not shutil.which("clamscan"): raise Blocked(str(path),"ClamAV nicht verfügbar; Freigabe verweigert")
+    return ["clamscan","--recursive=yes","--infected","--no-summary","--stdout","--alert-exceeds-max=yes","--alert-encrypted=yes","--max-filesize=512M","--max-scansize=1024M","--max-files=4000","--max-recursion=16",str(path)]
 def scan_tree(path,mapping,default):
-    if not shutil.which("clamscan"): raise Blocked(default,"ClamAV nicht verfügbar; Freigabe verweigert")
+    try: cmd=scan_command(path)
+    except Blocked: raise Blocked(default,"ClamAV nicht verfügbar; Freigabe verweigert")
     sig=Path("/var/lib/clamav")
     if not any(time.time()-p.stat().st_mtime<3*86400 for p in list(sig.glob("daily.cvd"))+list(sig.glob("daily.cld"))): raise Blocked(default,"Virensignaturen fehlen oder sind älter als 72 Stunden")
-    cmd=["clamscan","--recursive=yes","--infected","--no-summary","--stdout","--alert-exceeds-max=yes","--alert-encrypted=yes","--max-filesize=512M","--max-scansize=1024M","--max-files=4000","--max-recursion=16",str(path)]
     try:
         p=subprocess.run(cmd,capture_output=True,text=True,errors="replace",timeout=600,env={**os.environ,"LC_ALL":"C"})
     except (OSError,subprocess.TimeoutExpired): raise Blocked(default,"Scannerfehler oder Zeitüberschreitung")
@@ -59,8 +65,9 @@ def scan_tree(path,mapping,default):
         if line.endswith(" FOUND") and ": " in line:
             f,reason=line.rsplit(": ",1)
             found.append({"file":mapping.get(str(Path(f).resolve()),default),"reason":reason[:-6]})
-    if p.returncode!=0 and not found: raise Blocked(default,"Scanner meldet Fehler; keine Freigabe")
+    if (p.returncode not in (0,1) or any(line.endswith(" ERROR") for line in p.stdout.splitlines())) and not found: raise Blocked(default,"Scanner meldet Fehler; keine Freigabe")
     if found: return found
+    if p.returncode!=0: raise Blocked(default,"Scanner meldet Fehler; keine Freigabe")
     return []
 def format_check(path,filename):
     ext=Path(filename).suffix.lower()
@@ -164,6 +171,29 @@ def ai_report(filename,findings,sha):
         return " ".join(x.get("text","") for item in result.get("output",[]) for x in item.get("content",[]) if x.get("type")=="output_text")[:1200] or None
     except Exception: return "KI-Erklärung derzeit nicht verfügbar; Scannerentscheidung bleibt unverändert."
 
+# Optional remote explanation never delays the safety verdict or next scan.
+# Bounded queue avoids accumulating requests if an external service is slow.
+AI_QUEUE=queue.Queue(maxsize=8)
+def local_report(findings):
+    if findings:
+        return f"{len(findings)} Befund(e). Die Datei bleibt gesperrt. Betroffene Datei und Grund stehen im Prüfbericht."
+    return "Keine Befunde in den durchgeführten Prüfungen. Die Freigabe ist keine Sicherheitsgarantie."
+def queue_ai(r,findings,sha):
+    if not os.environ.get("OPENAI_API_KEY"): return
+    try: AI_QUEUE.put_nowait((r["id"],r["filename"],findings,sha))
+    except queue.Full: pass
+def explain_loop():
+    while True:
+        rid,filename,findings,sha=AI_QUEUE.get()
+        try:
+            advice=ai_report(filename,findings,sha)
+            if advice:
+                with db() as c:
+                    c.execute("UPDATE releases SET ai_summary=? WHERE id=?",(advice,rid))
+        except Exception as e:
+            print("explanation failure",rid,type(e).__name__,flush=True)
+        finally: AI_QUEUE.task_done()
+
 def process_once():
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -177,14 +207,16 @@ def process_once():
     except Exception as e:
         print("worker failure",r["id"],type(e).__name__,flush=True)
         findings,filename,sha,size=[{"file":r["filename"],"reason":"Interner Prüfungsfehler; keine Freigabe"}],None,None,None
-    advice=ai_report(r["filename"],findings,sha)
+    advice=local_report(findings)
     with db() as c:
         if findings: c.execute("UPDATE releases SET state='blocked',findings=?,ai_summary=? WHERE id=?",(json.dumps(findings,ensure_ascii=False),advice,r["id"]))
         else: c.execute("UPDATE releases SET state='ready',filename=?,sha=?,size=?,findings='[]',ai_summary=? WHERE id=?",(filename,sha,size,advice,r["id"]))
     (DATA/"incoming"/r["source"]).unlink(missing_ok=True)
+    queue_ai(r,findings,sha)
     return True
 if __name__=="__main__":
     init()
+    threading.Thread(target=explain_loop,daemon=True).start()
     # One scanner worker per deployment. Interrupted scans must run again.
     with db() as c: c.execute("UPDATE releases SET state='queued' WHERE state='scanning'")
     while True:

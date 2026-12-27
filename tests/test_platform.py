@@ -67,6 +67,30 @@ class PlatformTest(unittest.TestCase):
         with patch("scanner.shutil.which",return_value=None): self.assertTrue(scanner.process_once())
         r=self.client.get("/api/studio").json()[0]["releases"][0]
         self.assertEqual(r["state"],"blocked");self.assertIn("ClamAV",r["findings"][0]["reason"])
+    def test_daemon_preserves_scan_policy_and_fallback(self):
+        with patch.dict(os.environ,{"MAGMA_CLAMD_CONFIG":"/app/clamd.conf"}), patch("scanner.shutil.which",return_value="/usr/bin/clamdscan"):
+            command=scanner.scan_command(Path("/tmp/sample"))
+            self.assertEqual(command[0],"clamdscan")
+            self.assertIn("--config-file=/app/clamd.conf",command)
+        with patch.dict(os.environ,{"MAGMA_CLAMD_CONFIG":""}), patch("scanner.shutil.which",return_value="/usr/bin/clamscan"):
+            command=scanner.scan_command(Path("/tmp/sample"))
+            self.assertEqual(command[0],"clamscan")
+            self.assertIn("--alert-exceeds-max=yes",command)
+            self.assertIn("--alert-encrypted=yes",command)
+        config=(ROOT/"server"/"clamd.conf").read_text()
+        for option in ("AlertExceedsMax yes","AlertEncrypted yes","MaxFileSize 512M","MaxScanSize 1024M","MaxFiles 4000","MaxRecursion 16"):
+            self.assertIn(option,config)
+        self.assertNotIn("TCPSocket",config)
+    def test_verdict_available_before_optional_ai(self):
+        rid=self.create("Game.zip",data=makezip({"game.txt":b"sample"}))
+        def explain_after_commit(r,findings,sha):
+            with db() as c:
+                row=c.execute("SELECT state,ai_summary FROM releases WHERE id=?",(rid,)).fetchone()
+                self.assertEqual(row["state"],"ready")
+                self.assertIn("Keine Befunde",row["ai_summary"])
+        with patch("scanner.scan_tree",return_value=[]), patch("scanner.queue_ai",side_effect=explain_after_commit) as explanation:
+            self.assertTrue(scanner.process_once())
+            explanation.assert_called_once()
     def test_update_is_scanned_again(self):
         data=makezip({"game.txt":b"sample"})
         first=self.create("Game.zip",version="1.0",data=data)

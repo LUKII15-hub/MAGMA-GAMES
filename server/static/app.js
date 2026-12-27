@@ -1,6 +1,7 @@
 'use strict';
 const $=s=>document.querySelector(s), main=$('#main'), dlg=$('#dialog'), modal=$('#modal');
 let account=null, page='home', catalog=[], owned=[], library=[], refreshTimer,studioMode='choose';
+let storeQuery='',storePlatform='all',storeSort=null,featuredIndex=0;
 let platformConfig={max_upload:268435456,platform_max_upload:100000000000,payments_available:false};
 const stateNames={awaiting:'Upload ausstehend',uploading:'Wird hochgeladen',queued:'Prüfung geplant',scanning:'Sicherheitsprüfung läuft',ready:'Bereit zum Veröffentlichen',blocked:'Datei gesperrt',published:'Veröffentlicht',revoked:'Zurückgezogen'};
 const platforms={windows:'Windows',linux:'Linux',macos:'macOS',android:'Android',ios:'iOS',other:'Sonstige'};
@@ -10,12 +11,34 @@ const message=(text)=>{let t=$('#toast');t.textContent=text;t.classList.add('sho
 async function api(url,method='GET',body){let o={method,credentials:'same-origin'};if(body!==undefined){if(body instanceof Blob)o.body=body;else{o.headers={'Content-Type':'application/json'};o.body=JSON.stringify(body)}}let r=await fetch('/api'+url,o);if(!r.ok){let raw=await r.text(),msg;try{msg=JSON.parse(raw).detail}catch{msg=raw}if(msg?.code==='ACCOUNT_BLOCKED')window.MagmaSession?.show(msg.reason,false);if(r.status===401)window.MagmaSession?.check();throw Error(typeof msg==='string'?msg:'Anfrage fehlgeschlagen: '+r.status)}return r.json()}
 function error(e){message(e.message||'Fehler')}
 function fmt(s){return new Date(s+'T12:00:00').toLocaleDateString('de-DE',{day:'numeric',month:'long',year:'numeric'})}
-function size(n){return n>1048576?(n/1048576).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB'}
+function size(n){return n>=1e9?(n/1e9).toFixed(2)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':(n/1000).toFixed(1)+' KB'}
 function image(url,cls=''){return url?elem('img',{src:url,alt:'',class:cls}):null}
 function titleBar(t,action){return elem('div',{class:'section-head'},[elem('h2',{text:t}),action])}
-function card(g,lib=false){const art=elem('div',{class:'game-art'},[image(g.banner),(g.banner?null:elem('span',{class:'mark',text:'M'})),image(g.logo,'game-logo')]);return elem('article',{class:'game'},[art,elem('div',{class:'game-body'},[elem('h3',{text:g.title}),elem('div',{class:'muted tiny',text:'Release: '+fmt(g.release_date)}),elem('p',{class:'muted',text:g.description.slice(0,95)+(g.description.length>95?'…':'')}),elem('div',{},[...new Set(g.releases.map(r=>r.platform))].map(x=>elem('span',{class:'pill',text:platforms[x]||x}))),elem('div',{class:'actions'},[btn('Zum Spiel',()=>showGame(g)),lib?btn('Entfernen',async()=>{try{await api('/library/'+g.id,'DELETE');await render()}catch(e){error(e)}},'ghost small'):null])])])}
-function listing(games,lib=false){return games.length?elem('div',{class:'grid'},games.map(g=>card(g,lib))):elem('div',{class:'empty',text:lib?'Deine Bibliothek ist leer. Füge Spiele aus dem Store hinzu.':'Noch keine veröffentlichten Spiele. Im Developer Studio kannst du dein erstes Spiel einreichen.'})}
-function hero(g){return elem('section',{class:'hero'},[g?image(g.banner,'cover'):null,elem('div',{class:'hero-content'},[g?image(g.logo,'logo-img'):null,elem('span',{class:'eyebrow',text:g?'Im Rampenlicht · '+fmt(g.release_date):'Spiele. Entdecke. Veröffentliche.'}),elem('h1',{text:g?g.title:'MAGMA GAMES'}),elem('p',{text:g?g.description.slice(0,250):'Deine Spieleplattform für unabhängige Entwickler und die Gaming-Community.'}),elem('div',{class:'actions'},[btn(g?'Spiel ansehen':'Store entdecken',()=>g?showGame(g):go('store')),btn('Developer Studio',()=>go('studio'),'outline')])])])}
+function price(g){return g.price_cents?new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(g.price_cents/100):'Kostenlos'}
+function card(g,lib=false){
+ const art=elem('div',{class:'game-art'+(g.banner?'':' brand-art')},[image(g.banner),(g.banner?null:elem('span',{class:'mark',text:'M'})),image(g.logo,'game-logo')]);
+ return elem('article',{class:'game'},[art,elem('div',{class:'game-body'},[
+  elem('div',{class:'game-heading'},[elem('h3',{text:g.title}),elem('span',{class:'game-price',text:price(g)})]),
+  elem('div',{class:'muted tiny game-date',text:'Release: '+fmt(g.release_date)}),
+  elem('p',{class:'muted game-description',text:g.description.slice(0,120)+(g.description.length>120?'…':'')}),
+  elem('div',{class:'game-platforms'},[...new Set(g.releases.map(r=>r.platform))].map(x=>elem('span',{class:'pill',text:platforms[x]||x}))),
+  elem('div',{class:'actions'},[btn('Zum Spiel',()=>showGame(g)),lib?btn('Entfernen',async()=>{try{await api('/library/'+g.id,'DELETE');await render()}catch(e){error(e)}},'ghost small'):null])
+ ])]);
+}
+function listing(games,lib=false,emptyText=null){return games.length?elem('div',{class:'grid'},games.map(g=>card(g,lib))):elem('div',{class:'empty empty-store'},[elem('img',{src:'/icon.png',alt:'',class:'empty-icon'}),elem('p',{text:emptyText||(lib?'Deine Bibliothek ist leer. Füge Spiele aus dem Store hinzu.':'Noch keine veröffentlichten Spiele. Im Developer Studio kannst du dein erstes Spiel einreichen.')}),lib?btn('Store entdecken',()=>go('store'),'outline'):null])}
+function hero(g){return elem('section',{class:'hero'+(g?.banner?'':' brand-hero')},[g?image(g.banner,'cover'):null,elem('div',{class:'hero-content'},[g?image(g.logo,'logo-img'):null,elem('span',{class:'eyebrow',text:g?'Im Rampenlicht · '+fmt(g.release_date):'Dein Gaming-Zuhause'}),elem('h1',{text:g?g.title:'MAGMA GAMES'}),elem('p',{text:g?g.description.slice(0,250):'Entdecke neue Spiele, erweitere deine Bibliothek oder veröffentliche dein eigenes Spiel.'}),elem('div',{class:'actions'},[btn(g?'Spiel ansehen':'Store entdecken',()=>g?showGame(g):go('store')),btn('Developer Studio',()=>go('studio'),'outline')])])])}
+function renderHome(){
+ const featured=catalog.slice(0,5), wrap=elem('div',{class:'featured-wrap'});
+ const draw=()=>{const g=featured[featuredIndex%Math.max(1,featured.length)],h=hero(g);if(featured.length>1){let prev=btn('‹',()=>{featuredIndex=(featuredIndex+featured.length-1)%featured.length;draw()},'outline small'),next=btn('›',()=>{featuredIndex=(featuredIndex+1)%featured.length;draw()},'outline small');prev.setAttribute('aria-label','Vorheriges Spiel');next.setAttribute('aria-label','Nächstes Spiel');h.append(elem('div',{class:'featured-controls'},[prev,elem('span',{text:(featuredIndex%featured.length+1)+' / '+featured.length}),next]))}wrap.replaceChildren(h)};draw();
+ main.replaceChildren(wrap,titleBar('Neu im Store',btn('Alle Spiele',()=>go('store'),'outline small')),listing(catalog));
+}
+function renderStore(){
+ const select=(name,options,value)=>{let e=elem('select',{'aria-label':name},options.map(([value,text])=>elem('option',{value,text})));e.value=value;return e};
+ const ps=select('Plattform filtern',[['all','Alle Plattformen'],...Object.entries(platforms)],storePlatform),ss=select('Spiele sortieren',[['latest','Neueste zuerst'],['name','Name A–Z'],['oldest','Älteste zuerst']],storeSort||MagmaPreferences.get().sort);
+ const count=elem('h2'),out=elem('div');const draw=()=>{let games=catalog.filter(g=>(g.title+' '+g.description).toLowerCase().includes(storeQuery.trim().toLowerCase())&&(storePlatform==='all'||g.releases.some(r=>r.platform===storePlatform)));if(ss.value==='name')games.sort((a,b)=>a.title.localeCompare(b.title,'de'));else if(ss.value==='oldest')games.sort((a,b)=>a.release_date.localeCompare(b.release_date));else games.sort((a,b)=>b.release_date.localeCompare(a.release_date));count.textContent=games.length+' '+(games.length===1?'Spiel':'Spiele');out.replaceChildren(listing(games,false,catalog.length?'Keine Spiele entsprechen deiner Suche.':null))};
+ ps.onchange=()=>{storePlatform=ps.value;draw()};ss.onchange=()=>{storeSort=ss.value;draw()};
+ main.replaceChildren(elem('h1',{text:'Store'}),elem('div',{class:'store-toolbar'},[count,elem('div',{class:'store-filters'},[ps,ss,btn('Filter zurücksetzen',()=>{storeQuery='';$('#global-query').value='';storePlatform='all';storeSort=null;ps.value='all';ss.value=MagmaPreferences.get().sort;draw()},'outline small')])]),out);draw();
+}
 function showGame(g){
   const files=g.releases.map(r=>elem('div',{class:'file'},[
     elem('div',{},[
@@ -26,7 +49,7 @@ function showGame(g){
     elem('a',{href:'/api/download/'+r.id,class:'button',text:'Download',download:r.filename,onclick:()=>{if(window.magmaDesktop?.listDownloads)setTimeout(()=>{if(dlg.open)dlg.close();go('downloads')},200)}})
   ]));
   modal.replaceChildren(...[
-    elem('h2',{text:g.title}),image(g.banner,'detail-banner'),
+    elem('div',{class:'detail-heading'},[image(g.logo,'mod-game-logo'),elem('h2',{text:g.title}),elem('span',{class:'game-price',text:price(g)})]),image(g.banner,'detail-banner'),
     elem('p',{class:'muted',text:'Release: '+fmt(g.release_date)}),
     elem('p',{text:g.description}),
     btn('Zur Bibliothek hinzufügen',async()=>{try{if(!account){showLogin();return}await api('/library/'+g.id,'POST');message('Zur Bibliothek hinzugefügt')}catch(e){error(e)}},'ghost'),
@@ -90,8 +113,9 @@ function releaseRow(r,g){
  const available=r.state==='ready'&&!g?.blocked&&!g?.price_cents;
  return elem('div',{class:'release'},[
    elem('div',{class:'release-head'},[elem('strong',{text:r.filename+' · '+r.version+' · '+(platforms[r.platform]||r.platform)}),elem('span',{class:'status '+r.state,text:stateNames[r.state]||r.state})]),
+   ['queued','scanning'].includes(r.state)?elem('div',{class:'scan-progress',role:'status'},[elem('span'),elem('span',{class:'muted tiny',text:r.state==='queued'?'In der Warteschlange':'Dateien und Archive werden auf Schadsoftware geprüft …'})]):null,
    ...r.findings.map(x=>elem('div',{class:'report'},[elem('strong',{text:'Betroffene Datei: '+x.file}),elem('p',{text:'Grund: '+x.reason})])),
-   r.ai_summary?elem('p',{class:'muted tiny',text:'KI-Einschätzung: '+r.ai_summary}):null,r.sha?elem('code',{text:'SHA-256: '+r.sha}):null,
+   r.ai_summary?elem('p',{class:'muted tiny',text:'Prüf-Assistent: '+r.ai_summary}):null,r.sha?elem('code',{text:'SHA-256: '+r.sha}):null,
    r.state==='awaiting'?retryUpload(r):null,
    r.state==='ready'&&g?.price_cents?elem('p',{class:'muted tiny',text:'Veröffentlichung wartet auf Zahlungsanbindung.'}):null,
    elem('div',{class:'actions'},[available?btn('Veröffentlichen',async()=>{try{await api('/releases/'+r.id+'/publish','POST');if(dlg.open)dlg.close();await render();message('Veröffentlicht')}catch(e){error(e)}}):null,['ready','published'].includes(r.state)?btn('Zurückziehen',async()=>{try{await api('/releases/'+r.id+'/revoke','POST');if(dlg.open)dlg.close();await render()}catch(e){error(e)}},'ghost small'):null])
@@ -135,7 +159,7 @@ async function renderStudio(){
    ...g.releases.map(r=>releaseRow(r,g)),elem('details',{},[elem('summary',{text:studioMode==='builder'?'EXE für dieses Spiel bauen':'Neue Version oder Datei hochladen'}),releaseForm(g,studioMode==='builder'?'exe':null)])
  ]));
  main.replaceChildren(...nodes);
- if(selection&&owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state))))refreshTimer=setTimeout(()=>{if(!dlg.open&&!main.querySelector('input:focus,textarea:focus,select:focus')&&!main.querySelector('details[open]'))render()},2000);
+ if(selection&&owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state))))refreshTimer=setTimeout(()=>{if(!dlg.open&&!main.querySelector('input:focus,textarea:focus,select:focus')&&!main.querySelector('details[open]'))render()},1000);
 }
 function adminCreateForm(){
  const name=elem('input',{required:'',minlength:'3',maxlength:'32',autocomplete:'off',placeholder:'ADMINNAME'});
@@ -148,20 +172,37 @@ function adminCreateForm(){
 }
 function appearancePanel(){
  const prefs=window.MagmaPreferences, values=prefs.get();
- const settings=[
-  ['style','Design',[['modern','Modern'],['classic','Classic'],['glass','Glass']]],
-  ['mode','Farbmodus',[['dark','Dark Mode'],['light','Light Mode'],['system','Systemeinstellung']]],
-  ['accent','Akzentfarbe',[['magma','Magma Rot'],['violet','Violett'],['ocean','Ocean Blau'],['forest','Forest Grün']]],
-  ['text','Schriftgröße',[['small','Klein'],['normal','Normal'],['large','Groß']]],
-  ['density','Menü- und Buttonabstand',[['comfortable','Komfortabel'],['compact','Kompakt']]],
-  ['cards','Größe der Spielekarten',[['small','Klein'],['medium','Mittel'],['large','Groß']]],
-  ['contrast','Kontrast',[['normal','Normal'],['high','Hoch']]],
-  ['intensity','Lava-Partikelstärke',[['low','Niedrig'],['medium','Mittel'],['high','Hoch']]],
-  ['motion','Animationen',[['system','Systemeinstellung beachten'],['reduced','Bewegungen reduzieren']]]
- ];
- const controls=settings.map(([key,title,opts])=>{const sel=elem('select',{'aria-label':title},opts.map(([val,label])=>elem('option',{value:val,text:label})));sel.value=values[key];sel.onchange=()=>prefs.set(key,sel.value);return elem('label',{},[title,sel])});
- const toggle=elem('input',{type:'checkbox','aria-label':'Animierter Hintergrund'});toggle.checked=values.effects;toggle.onchange=()=>prefs.set('effects',toggle.checked);
- return elem('section',{class:'panel'},[elem('h2',{text:'Aussehen und Anzeige'}),elem('div',{class:'settings-grid'},controls),elem('label',{class:'setting-check'},[elem('span',{},[elem('strong',{text:'Animierter Hintergrund'}),elem('span',{class:'muted tiny',text:'Mausbeleuchtung und aufsteigende Lava-Partikel.'})]),toggle]),elem('p',{class:'muted tiny',text:'Diese Einstellungen werden auf diesem Gerät gespeichert. Bei reduzierter Bewegung bleiben Partikel ausgeschaltet.'}),btn('Design zurücksetzen',()=>{prefs.reset();render()},'outline small')]);
+ const sel=(key,title,opts)=>{const control=elem('select',{'aria-label':title},opts.map(([val,label])=>elem('option',{value:val,text:label})));control.value=values[key];control.onchange=()=>{prefs.set(key,control.value);if(key==='sort')storeSort=null};return elem('label',{},[title,control])};
+ const toggle=(key,title,desc)=>{const control=elem('input',{type:'checkbox','aria-label':title});control.checked=values[key];control.onchange=()=>prefs.set(key,control.checked);return elem('label',{class:'setting-check'},[elem('span',{},[elem('strong',{text:title}),elem('span',{class:'muted tiny',text:desc})]),control])};
+ const group=(title,controls,toggles=[])=>elem('section',{class:'settings-group'},[elem('h3',{text:title}),elem('div',{class:'settings-grid'},controls),...toggles]);
+ const options=(...items)=>items;
+ return elem('section',{class:'panel settings-panel'},[elem('h2',{text:'Aussehen und Anzeige'}),
+ group('Design',[
+ sel('style','Design',options(['modern','Modern'],['classic','Classic'],['glass','Glass'])),
+ sel('mode','Farbmodus',options(['dark','Dark Mode'],['light','Light Mode'],['system','Systemeinstellung'])),
+ sel('accent','Akzentfarbe',options(['magma','Magma Rot'],['violet','Violett'],['ocean','Ocean Blau'],['forest','Forest Grün'])),
+ sel('corners','Ecken',options(['rounded','Abgerundet'],['square','Eckig'],['soft','Extra weich'])),
+ sel('text','Schriftgröße',options(['small','Klein'],['normal','Normal'],['large','Groß'])),
+ sel('contrast','Kontrast',options(['normal','Normal'],['high','Hoch'])),
+ sel('density','Menü- und Buttonabstand',options(['comfortable','Komfortabel'],['compact','Kompakt'])),
+ sel('sidebar','Seitenmenü',options(['wide','Mit Text'],['compact','Nur Symbole']))]),
+ group('Store und Bibliothek',[
+ sel('cards','Größe der Spielekarten',options(['small','Klein'],['medium','Mittel'],['large','Groß'])),
+ sel('layout','Spieleansicht',options(['grid','Karten'],['list','Liste'])),
+ sel('hero','Home-Banner',options(['large','Groß'],['compact','Kompakt'])),
+ sel('sort','Standard-Sortierung',options(['latest','Neueste zuerst'],['name','Name A–Z'],['oldest','Älteste zuerst'])),
+ sel('startup','Startseite nach Anmeldung',options(['home','Home'],['store','Store'],['library','Bibliothek'],['wishlist','Wunschliste']))],[
+ toggle('descriptions','Spielbeschreibungen anzeigen','Kurze Beschreibung auf jeder Spielekarte.'),
+ toggle('dates','Release-Datum anzeigen','Veröffentlichungsdatum auf Spielekarten.'),
+ toggle('platforms','Plattformen anzeigen','Windows, Linux und weitere Systeme auf Spielekarten.')]),
+ group('Hintergrund und Leistung',[
+ sel('background','Hintergrundmotiv',options(['artwork','Magma-Landschaft'],['plain','Schlicht'])),
+ sel('intensity','Lava-Partikelstärke',options(['low','Niedrig'],['medium','Mittel'],['high','Hoch'])),
+ sel('motion','Animationen',options(['system','Systemeinstellung beachten'],['reduced','Bewegungen reduzieren']))],[
+ toggle('effects','Animierter Hintergrund','Animiertes Licht und Lava-Partikel aktivieren.'),
+ toggle('glow','Mausbeleuchtung','Licht folgt dem Mauszeiger bei aktiviertem Hintergrund.'),
+ toggle('particles','Lava-Partikel','Aufsteigende Glut bei aktiviertem Hintergrund.')]),
+ elem('p',{class:'muted tiny',text:'Alle Anzeigeoptionen werden auf diesem Gerät gespeichert. Bei reduzierter Bewegung bleiben Effekte ausgeschaltet.'}),btn('Design zurücksetzen',()=>{prefs.reset();storeSort=null;render()},'outline small')]);
 }
 async function renderSettings(){
  const current=elem('input',{type:'password',required:'',autocomplete:'current-password',maxlength:'128'});
@@ -204,9 +245,12 @@ async function renderDownloads(){
  ]))));
  refreshTimer=setTimeout(()=>{if(page==='downloads'&&!dlg.open)render()},1200);
 }
-async function render(){clearTimeout(refreshTimer);if(account?.must_change_password&&page!=='settings'){page='settings';location.hash='settings'}document.querySelectorAll('nav button[data-page]').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelector('[data-page=admin]').hidden=!account?.admin||account.must_change_password;document.querySelector('[data-page=game-admin]').hidden=!account?.admin||account.must_change_password;$('#account-name').textContent=account?account.name:'Anmelden';$('#account').title=account?account.name:'Anmelden';try{if(page==='home'||page==='store'){catalog=await api('/catalog');if(page==='home')main.replaceChildren(hero(catalog[0]),titleBar('Neu im Store',btn('Alle Spiele',()=>go('store'),'outline small')),listing(catalog));else{let q=elem('input',{class:'search',placeholder:'Spiele suchen…','aria-label':'Suche'}),out=listing(catalog);q.oninput=()=>{let next=listing(catalog.filter(g=>(g.title+' '+g.description).toLowerCase().includes(q.value.toLowerCase())));out.replaceWith(next);out=next};main.replaceChildren(elem('h1',{text:'Store'}),titleBar(catalog.length+' Spiele',q),out)}}else if(!account){main.replaceChildren(elem('div',{class:'empty'},[elem('h2',{text:'Anmelden erforderlich'}),elem('p',{text:'Melde dich an, um diesen Bereich zu nutzen.'}),btn('Anmelden',()=>showLogin())]))}else if(page==='downloads'){await renderDownloads()}else if(page==='settings'){await renderSettings()}else if(page==='admin'){await renderAdmin()}else if(page==='wishlist'){await renderWishlist()}else if(page==='library'){library=await api('/library');main.replaceChildren(elem('h1',{text:'Meine Bibliothek'}),titleBar(library.length+' Spiele'),listing(library,true))}else if(page==='game-admin'){await renderGameAdmin()}else if(page==='studio'){await renderStudio()}}catch(e){main.replaceChildren(elem('div',{class:'empty',text:e.message}));error(e)}}
+async function render(){clearTimeout(refreshTimer);if(account?.must_change_password&&page!=='settings'){page='settings';location.hash='settings'}document.querySelectorAll('nav button[data-page]').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);if(b.dataset.page===page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelector('[data-page=admin]').hidden=!account?.admin||account.must_change_password;document.querySelector('[data-page=game-admin]').hidden=!account?.admin||account.must_change_password;$('#account-name').textContent=account?account.name:'Anmelden';$('#account').title=account?account.name:'Anmelden';try{if(page==='home'||page==='store'){const requested=page;catalog=await api('/catalog');if(page!==requested)return;if(page==='home')renderHome();else renderStore()}else if(!account&&page==='settings'){main.replaceChildren(elem('h1',{text:'Einstellungen'}),appearancePanel())}else if(!account){main.replaceChildren(elem('div',{class:'empty'},[elem('h2',{text:'Anmelden erforderlich'}),elem('p',{text:'Melde dich an, um diesen Bereich zu nutzen.'}),btn('Anmelden',()=>showLogin())]))}else if(page==='downloads'){await renderDownloads()}else if(page==='settings'){await renderSettings()}else if(page==='admin'){await renderAdmin()}else if(page==='wishlist'){await renderWishlist()}else if(page==='library'){library=await api('/library');main.replaceChildren(elem('h1',{text:'Meine Bibliothek'}),titleBar(library.length+' Spiele'),listing(library,true))}else if(page==='game-admin'){await renderGameAdmin()}else if(page==='studio'){await renderStudio()}}catch(e){main.replaceChildren(elem('div',{class:'empty',text:e.message}));error(e)}}
 function go(p){if(account?.must_change_password)p='settings';if(!['home','store','library','wishlist','studio','admin','settings','game-admin','downloads'].includes(p))p='home';if(p==='studio')studioMode='choose';page=p;location.hash=p;render()}
-document.querySelectorAll('nav button[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));window.addEventListener('hashchange',()=>{let p=location.hash.slice(1)||'home';if(p!==page)go(p)});(async()=>{try{account=await api('/me')}catch{}if(window.magmaDesktop&&!account){if(!await window.MagmaSession?.check())location.replace('/launcher.html');return}go(location.hash.slice(1)||'home')})();
+$('#global-search').onsubmit=e=>{e.preventDefault();if(account?.must_change_password)return;storeQuery=$('#global-query').value;go('store')};
+$('#theme-toggle').onclick=()=>MagmaPreferences.set('mode',document.documentElement.dataset.color==='light'?'dark':'light');
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!dlg.open&&!document.getElementById('account-block-screen')&&!account?.must_change_password){e.preventDefault();$('#global-query').focus()}});
+document.querySelectorAll('nav button[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));window.addEventListener('hashchange',()=>{let p=location.hash.slice(1)||'home';if(p!==page)go(p)});(async()=>{try{account=await api('/me')}catch{}if(window.magmaDesktop&&!account){if(!await window.MagmaSession?.check())location.replace('/launcher.html');return}go(location.hash.slice(1)||window.MagmaPreferences.get().startup)})();
 
 if(window.magmaDesktop){
   const download=document.getElementById('desktop-downloads');download.hidden=false;download.onclick=()=>go('downloads');

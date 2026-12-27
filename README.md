@@ -98,3 +98,9 @@ Die Unit-/Integrationstests verwenden an manchen Stellen einen Scanner-Stub, um 
 - Speicherquoten, Löschen abgebrochener Uploads, Backups, Monitoring, Malware-Response, Passwort-Reset, E-Mail-Verifizierung, kontinuierliche Neubewertung älterer Releases und Moderations-/Meldeprozess ergänzen.
 - Rechtliche Anforderungen, Datenschutz, Nutzungsbedingungen und Rechte an Spielen prüfen. Nur eigene oder autorisiert zu verteilende Programme veröffentlichen.
 - Keine automatische systemweite App-Installation oder universelle Portierung: Der Launcher lädt freigegebene Pakete herunter; Nutzer installieren sie nach eigener Entscheidung.
+
+### Prüf-Assistent und Oberfläche
+
+Der Worker lädt ClamAV nach Möglichkeit dauerhaft über einen privaten Unix-Socket. Die Archiv- und Scanlimits sowie die Sperre bei Scannerfehlern bleiben erhalten; bei fehlgeschlagenem Daemon-Start wird der vollständige Kommandozeilenscanner verwendet. Ergebnisse stehen direkt nach der Prüfung bereit. Eine optionale KI-Erklärung läuft anschließend in einer begrenzten Hintergrundwarteschlange und entscheidet niemals über die Freigabe. Die tatsächliche Laufzeit hängt von Dateigröße, Archivstruktur und Serverlast ab.
+
+Der Store bietet eine globale Suche, Plattformfilter, Sortierung und eine echte Vorschau der veröffentlichten Spiele. Anzeige-, Startseiten- und Animationseinstellungen bleiben lokal auf dem Gerät.

@@ -1,5 +1,5 @@
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam nsis && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home magma && mkdir -p /data /var/lib/clamav && chown -R magma:magma /data /var/lib/clamav
+RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam clamav-daemon clamdscan nsis && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home magma && mkdir -p /data /var/lib/clamav && chown -R magma:magma /data /var/lib/clamav
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

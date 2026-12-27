@@ -42,3 +42,19 @@ jobs:
             --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 \
             --tmpfs /tmp:rw,size=64m magma-container-test \
             python -c "import os; from app import app; from pathlib import Path; assert os.getuid()==10001; assert Path('/app/static/index.html').read_text(); assert Path('/app/static/launcher.html').read_text(); assert Path('/app/static/icon.png').read_bytes(); print('Non-root container startup and assets OK')"
+      - name: Verify the persistent scan engine with a harmless test signature
+        run: |
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /var/lib/clamav:rw,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /tmp:rw,size=64m magma-container-test sh -eu -c '
+              printf "Magma.QA.Marker:0:*:4d41474d415f51415f464958545552455f4d41524b4552\n" > /var/lib/clamav/qa.ndb
+              clamd --config-file=/app/clamd.conf
+              clamdscan --config-file=/app/clamd.conf --ping=60:1
+              printf "harmless clean test\n" > /tmp/clean.txt
+              printf "MAGMA_QA_FIXTURE_MARKER\n" > /tmp/marker.txt
+              clamdscan --config-file=/app/clamd.conf --no-summary /tmp/clean.txt
+              status=0
+              clamdscan --config-file=/app/clamd.conf --no-summary /tmp/marker.txt || status=$?
+              test "$status" -eq 1
+              echo "Persistent engine: clean file and synthetic marker verified"
+            '
