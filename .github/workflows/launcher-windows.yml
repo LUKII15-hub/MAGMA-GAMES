@@ -4,10 +4,6 @@ on:
     branches: [main]
     paths:
       - "desktop/**"
-      - "server/static/launcher.*"
-      - "server/app.py"
-      - "server/core.py"
-      - ".github/workflows/launcher-windows.yml"
   workflow_dispatch:
 permissions:
   contents: read

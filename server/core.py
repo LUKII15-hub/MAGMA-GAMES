@@ -14,7 +14,7 @@ def init():
     for x in ("incoming","published","images"): (DATA/x).mkdir(parents=True,exist_ok=True)
     with db() as c:
         c.executescript("""
-        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, block_reason TEXT, blocked_at INTEGER);
+        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, block_reason TEXT, blocked_at INTEGER, must_change_password INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid TEXT REFERENCES users(id), expires INTEGER);
         CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), title TEXT, description TEXT, release_date TEXT, created INTEGER, logo TEXT, banner TEXT);
         CREATE TABLE IF NOT EXISTS releases(id TEXT PRIMARY KEY, game TEXT REFERENCES games(id), version TEXT, platform TEXT, filename TEXT, source TEXT, target TEXT, entry TEXT, state TEXT, findings TEXT, sha TEXT, size INTEGER, created INTEGER, published_at INTEGER, ai_summary TEXT, UNIQUE(game,version,platform));
@@ -24,7 +24,7 @@ def init():
         # Serialize schema migrations when web and worker start concurrently.
         c.execute("BEGIN IMMEDIATE")
         user_cols={r["name"] for r in c.execute("PRAGMA table_info(users)")}
-        for column, definition in (("blocked","INTEGER NOT NULL DEFAULT 0"),("block_reason","TEXT"),("blocked_at","INTEGER")):
+        for column, definition in (("blocked","INTEGER NOT NULL DEFAULT 0"),("block_reason","TEXT"),("blocked_at","INTEGER"),("must_change_password","INTEGER NOT NULL DEFAULT 0")):
             if column not in user_cols:
                 c.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
         if not any(r["name"]=="ai_summary" for r in c.execute("PRAGMA table_info(releases)")):

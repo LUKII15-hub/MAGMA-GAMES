@@ -1,6 +1,6 @@
 # MAGMA GAMES
 
-Spieleplattform von Lukii · Version 0.1.0 (Entwicklungsrelease)
+Spieleplattform von Lukii · Version 0.1.1 (Entwicklungsrelease)
 
 **Funktionsfähiger erster Stand, kein fertig betriebener öffentlicher Store.** Das Backend, die Spielverwaltung, die Upload- und Freigabewege sowie der Desktop-Client sind implementiert. Die nativen Builds laufen in GitHub Actions. Ein HTTPS-Server muss eingerichtet werden, bevor die Clients sich verbinden können. Die Plattform muss vor allgemeinem öffentlichem Betrieb sicherheitstechnisch geprüft und moderiert werden.
 
@@ -8,12 +8,13 @@ Spieleplattform von Lukii · Version 0.1.0 (Entwicklungsrelease)
 
 - Permanentes Seitenmenü mit Home, Store, Bibliothek, serverseitiger Wunschliste, Downloads und Developer Studio.
 - Launcher-Anmeldung bei jedem Start: bekannte Kontonamen können ausgewählt und weitere Konten hinzugefügt werden. Passwörter werden nicht lokal gespeichert. Nur eine aktuell gültige Sitzung kann ohne erneute Passworteingabe weiterverwendet werden.
+- Einstellungen: eigener Passwortwechsel und Sitzungswiderruf. Admins können weitere Admin-Konten mit einem einmaligen Startpasswort anlegen; vor der weiteren Nutzung ist ein Passwortwechsel erforderlich.
 - Benutzerverwaltung für Admins: Konten sperren (Grund und sofortige Sitzungsbeendigung) und entsperren. Admin-Konten sind vor versehentlicher Sperrung geschützt. Bereits veröffentlichte Spiele bleiben verfügbar, bis sie gesondert zurückgezogen werden.
 - Developer Studio: Spiele und Versionen pflegen; vorhandene EXE, MSI, ZIP, APK, IPA, DEB, RPM, AppImage, DMG und PKG hochladen.
 - MAGMA Shield: Upload in Quarantäne, automatischer ClamAV-Scan mit frischen Signaturen; ZIP, APK, IPA und verschachtelte ZIP-Inhalte werden innerhalb fester Limits entpackt und einzeln geprüft. Anzeige betroffener Dateipfade und Befunde. Wenn Scan, Dateiformat oder Builder fehlen/fehlschlagen, bleibt die Datei blockiert. Bei undurchsichtigen Formaten kann der Scanner den inneren Dateipfad nicht immer angeben; dann wird das Containerpaket genannt.
 - MAGMA Builder: Ein fertiges Windows-Spiel in einer ZIP mit ausgewählter EXE-Startdatei in einen NSIS-Installer verpacken. Keine Ausführung fremder Build-Skripte, keine beliebige Konvertierung zwischen Betriebssystemen und keine automatische Portierung von Quellcode. Andere Formate werden als vorhandene Pakete geprüft und verteilt.
 - Jede neue Version durchläuft den gleichen Workflow. Nicht veröffentlichte und zurückgezogene Versionen können nicht vom öffentlichen Download-Endpunkt bezogen werden. Nach bestandenem Scan verhindert standardmäßig ein Admin-Gate die ungeprüfte öffentliche Publikation.
-- Desktop: eigenständiges Electron-Fenster, Serveradresse beim ersten Start, Downloads in ein eigenes Verzeichnis. SHA-256-Abgleich mit dem veröffentlichten Release und Benutzerentscheidung, ob der Downloadordner geöffnet wird. Kein automatischer Start fremder EXE.
+- Desktop: eigenständiges direkt startbares Electron-Fenster ohne zusätzliches Installationsprogramm, automatische Verbindung zu games.red-gaming.net, Downloads in ein eigenes Verzeichnis. SHA-256-Abgleich mit dem veröffentlichten Release und Benutzerentscheidung, ob der Downloadordner geöffnet wird. Kein automatischer Start fremder EXE.
 - Android-/iOS-Clients sind sichere Portal-WebViews ohne native JavaScript-Brücke; Downloads werden bewusst im Browser geöffnet. Kein automatisches Installieren von Apps.
 - Optionale KI-Erklärung von Scanbefunden auf dem Server (kein alleiniger Freigabeentscheid, keine hochgeladenen Dateien an die OpenAI API).
 

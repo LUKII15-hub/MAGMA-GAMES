@@ -1,0 +1,30 @@
+name: MAGMA server and UI tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "tests/**"
+      - ".github/workflows/server-ui.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r server/requirements.txt httpx playwright
+      - run: python -m unittest discover -s tests -v
+      - run: node --check server/static/app.js && node --check server/static/launcher.js
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: magma-ui-check
+          path: qa-*.png
+          if-no-files-found: warn

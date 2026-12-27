@@ -108,6 +108,30 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/admin/users/"+v["id"]+"/unblock").status_code,200)
         self.assertEqual(victim.post("/api/login",json={"name":vname,"password":pw}).status_code,200)
         self.assertEqual(victim.get("/api/me").json()["name"],vname)
+    def test_create_admin_forced_password_change(self):
+        import secrets
+        name=self.client.get("/api/me").json()["name"]
+        new="newadmin_"+secrets.token_hex(4)
+        temp="TempPasswordForTest23!"
+        permanent="NewPasswordForTest987!"
+        payload={"name":new,"password":temp}
+        self.assertEqual(self.client.post("/api/admin/users/create-admin",json=payload).status_code,403)
+        with db() as c: c.execute("UPDATE users SET admin=1 WHERE name=?",(name,))
+        response=self.client.post("/api/admin/users/create-admin",json=payload)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertNotIn("password",response.json())
+        second=TestClient(app);second.headers["Origin"]="http://testserver"
+        r=second.post("/api/login",json={"name":new,"password":temp})
+        self.assertTrue(r.json()["must_change_password"])
+        self.assertEqual(second.get("/api/admin/users").status_code,403)
+        self.assertEqual(second.get("/api/library").status_code,403)
+        changed=second.post("/api/account/password",json={"current_password":temp,"new_password":permanent})
+        self.assertEqual(changed.status_code,200,changed.text)
+        self.assertIsNone(second.get("/api/me").json())
+        self.assertEqual(second.post("/api/login",json={"name":new,"password":temp}).status_code,401)
+        self.assertEqual(second.post("/api/login",json={"name":new,"password":permanent}).status_code,200)
+        self.assertFalse(second.get("/api/me").json()["must_change_password"])
+        self.assertEqual(second.get("/api/admin/users").status_code,200)
     def test_launcher_and_sidebar(self):
         self.assertIn("MAGMA GAMES",self.client.get("/launcher.html").text)
         self.assertIn('data-page="wishlist"',self.client.get("/").text)

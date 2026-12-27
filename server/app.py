@@ -39,11 +39,12 @@ async def protection(request,call_next):
     if SECURE: response.headers["Strict-Transport-Security"]="max-age=31536000"
     if request.url.path.startswith("/api"): response.headers["Cache-Control"]="no-store"
     return response
-def user(req,required=True):
+def user(req,required=True,allow_password_change=False):
     t=req.cookies.get("magma_session","")
     with db() as c:
         u=c.execute("SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>? AND u.blocked=0",(hashlib.sha256(t.encode()).hexdigest(),now())).fetchone()
     if not u and required: raise HTTPException(401,"Bitte anmelden.")
+    if u and u["must_change_password"] and not allow_password_change: raise HTTPException(403,"Bitte ändere zuerst dein temporäres Passwort.")
     return u
 def own(c,gid,u):
     g=c.execute("SELECT * FROM games WHERE id=?",(gid,)).fetchone()
@@ -52,6 +53,12 @@ def own(c,gid,u):
 class Login(BaseModel):
     name: str=Field(min_length=3,max_length=32)
     password: str=Field(min_length=10,max_length=128)
+class AdminCreate(BaseModel):
+    name: str=Field(min_length=3,max_length=32)
+    password: str=Field(min_length=12,max_length=128)
+class PasswordChange(BaseModel):
+    current_password: str=Field(min_length=1,max_length=128)
+    new_password: str=Field(min_length=12,max_length=128)
 class BlockRequest(BaseModel):
     reason: str=Field(default="",max_length=300)
 class Game(BaseModel):
@@ -69,12 +76,12 @@ def login_cookie(r,u):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("DELETE FROM sessions WHERE expires<?",(now(),))
-        fresh=c.execute("SELECT blocked,block_reason FROM users WHERE id=?",(u["id"],)).fetchone()
+        fresh=c.execute("SELECT blocked,block_reason,must_change_password FROM users WHERE id=?",(u["id"],)).fetchone()
         if not fresh or fresh["blocked"]:
             raise HTTPException(403,"Konto gesperrt."+((" Grund: "+fresh["block_reason"]) if fresh and fresh["block_reason"] else ""))
         c.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now()+7*86400))
     r.set_cookie("magma_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=7*86400,path="/")
-    return {"name":u["name"],"admin":bool(u["admin"])}
+    return {"name":u["name"],"admin":bool(u["admin"]),"must_change_password":bool(fresh["must_change_password"])}
 @app.post("/api/register")
 def register(v:Login,req:Request,response:Response):
     rate(req,"register",6,3600)
@@ -99,8 +106,8 @@ def logout(req:Request,response:Response):
     return {"ok":True}
 @app.get("/api/me")
 def me(req:Request):
-    u=user(req,False)
-    return {"name":u["name"],"admin":bool(u["admin"])} if u else None
+    u=user(req,False,allow_password_change=True)
+    return {"name":u["name"],"admin":bool(u["admin"]),"must_change_password":bool(u["must_change_password"])} if u else None
 def require_admin(req):
     u=user(req)
     if not u["admin"]: raise HTTPException(403,"Nur Administratoren.")
@@ -109,7 +116,32 @@ def require_admin(req):
 def admin_users(req:Request):
     require_admin(req)
     with db() as c:
-        return [dict(r) for r in c.execute("SELECT id,name,admin,blocked,block_reason,blocked_at FROM users ORDER BY name COLLATE NOCASE")]
+        return [dict(r) for r in c.execute("SELECT id,name,admin,blocked,block_reason,blocked_at,must_change_password FROM users ORDER BY name COLLATE NOCASE")]
+@app.post("/api/admin/users/create-admin")
+def create_admin(v:AdminCreate,req:Request):
+    require_admin(req)
+    rate(req,"create-admin",10,3600)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+",v.name): raise HTTPException(400,"Ungültiger Benutzername.")
+    with db() as c:
+        try:
+            c.execute("INSERT INTO users(id,name,password,admin,must_change_password) VALUES(?,?,?,1,1)",(uid(),v.name,password_hash(v.password)))
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,"Name bereits vergeben.")
+    return {"name":v.name,"must_change_password":True}
+@app.post("/api/account/password")
+def change_password(v:PasswordChange,req:Request,response:Response):
+    u=user(req,allow_password_change=True)
+    rate(req,"password-change",10,300)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT password,blocked FROM users WHERE id=?",(u["id"],)).fetchone()
+        if not row or row["blocked"]: raise HTTPException(403,"Konto gesperrt.")
+        if not password_ok(v.current_password,row["password"]): raise HTTPException(400,"Aktuelles Passwort ist falsch.")
+        if v.current_password==v.new_password: raise HTTPException(400,"Das neue Passwort muss sich vom bisherigen unterscheiden.")
+        c.execute("UPDATE users SET password=?,must_change_password=0 WHERE id=?",(password_hash(v.new_password),u["id"]))
+        c.execute("DELETE FROM sessions WHERE uid=?",(u["id"],))
+    response.delete_cookie("magma_session",path="/")
+    return {"ok":True}
 @app.post("/api/admin/users/{target_id}/block")
 def block_user(target_id:str,v:BlockRequest,req:Request):
     admin=require_admin(req)
