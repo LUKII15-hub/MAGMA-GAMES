@@ -1,7 +1,7 @@
 {
   "name": "magma-games",
-  "version": "0.1.0",
-  "description": "MAGMA GAMES desktop launcher",
+  "version": "0.1.1",
+  "description": "MAGMA GAMES portable desktop launcher",
   "author": {
     "name": "Lukii",
     "email": "286075906+LUKII15-hub@users.noreply.github.com"
@@ -33,14 +33,9 @@
     },
     "win": {
       "target": [
-        "nsis"
+        "portable"
       ],
       "icon": "icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "artifactName": "MAGMA-GAMES-${version}-Windows-Setup-${arch}.${ext}"
     },
     "mac": {
       "target": [
@@ -61,7 +56,10 @@
       "icon": "icon.png",
       "maintainer": "Lukii <286075906+LUKII15-hub@users.noreply.github.com>"
     },
-    "publish": null
+    "publish": null,
+    "portable": {
+      "artifactName": "MAGMA-GAMES-Launcher-${arch}.exe"
+    }
   },
   "homepage": "https://github.com/LUKII15-hub/MAGMA-GAMES"
 }

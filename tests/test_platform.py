@@ -50,6 +50,10 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/artifact/"+rid).json()["sha256"],row["sha"])
         self.assertEqual(self.client.post("/api/library/"+self.gid).status_code,200)
         self.assertEqual(len(self.client.get("/api/library").json()),1)
+        self.assertEqual(self.client.post("/api/wishlist/"+self.gid).status_code,200)
+        self.assertEqual(len(self.client.get("/api/wishlist").json()),1)
+        self.assertEqual(self.client.delete("/api/wishlist/"+self.gid).status_code,200)
+        self.assertEqual(self.client.get("/api/wishlist").json(),[])
         self.assertEqual(self.client.post("/api/releases/"+rid+"/revoke").status_code,200)
         self.assertEqual(self.client.get("/api/download/"+rid).status_code,404)
     def test_unsafe_zip_path_report(self):
@@ -83,4 +87,29 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/releases/"+rid+"/publish",headers={"Origin":"http://evil.test"}).status_code,403)
         # Consume queued file so other tests remain independent.
         with patch("scanner.scan_tree",return_value=[]): self.assertTrue(scanner.process_once())
+    def test_account_block_revokes_sessions_and_unblock(self):
+        import secrets
+        name=self.client.get("/api/me").json()["name"]
+        with db() as c: c.execute("UPDATE users SET admin=1 WHERE name=?",(name,))
+        victim=TestClient(app);victim.headers["Origin"]="http://testserver"
+        vname="victim_"+secrets.token_hex(4);pw="test-only-password-17"
+        self.assertEqual(victim.post("/api/register",json={"name":vname,"password":pw}).status_code,200)
+        self.assertEqual(victim.get("/api/admin/users").status_code,403)
+        rows=self.client.get("/api/admin/users").json()
+        v=next(x for x in rows if x["name"]==vname)
+        a=next(x for x in rows if x["name"]==name)
+        self.assertNotIn("password",v)
+        self.assertEqual(self.client.post("/api/admin/users/"+a["id"]+"/block",json={"reason":"Test"}).status_code,409)
+        self.assertEqual(self.client.post("/api/admin/users/"+v["id"]+"/block",json={"reason":"Test-Sperre"}).status_code,200)
+        self.assertIsNone(victim.get("/api/me").json())
+        self.assertEqual(victim.get("/api/library").status_code,401)
+        response=victim.post("/api/login",json={"name":vname,"password":pw})
+        self.assertEqual(response.status_code,403);self.assertIn("Test-Sperre",response.text)
+        self.assertEqual(self.client.post("/api/admin/users/"+v["id"]+"/unblock").status_code,200)
+        self.assertEqual(victim.post("/api/login",json={"name":vname,"password":pw}).status_code,200)
+        self.assertEqual(victim.get("/api/me").json()["name"],vname)
+    def test_launcher_and_sidebar(self):
+        self.assertIn("MAGMA GAMES",self.client.get("/launcher.html").text)
+        self.assertIn('data-page="wishlist"',self.client.get("/").text)
+        self.assertIn('data-page="admin"',self.client.get("/").text)
 if __name__=="__main__": unittest.main()

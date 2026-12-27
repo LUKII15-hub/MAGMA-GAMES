@@ -6,7 +6,9 @@ Spieleplattform von Lukii · Version 0.1.0 (Entwicklungsrelease)
 
 ## Funktionen
 
-- Home mit Titel, Spielelogo, Banner, Veröffentlichungsdatum, Store-Suche und persönlicher Bibliothek.
+- Permanentes Seitenmenü mit Home, Store, Bibliothek, serverseitiger Wunschliste, Downloads und Developer Studio.
+- Launcher-Anmeldung bei jedem Start: bekannte Kontonamen können ausgewählt und weitere Konten hinzugefügt werden. Passwörter werden nicht lokal gespeichert. Nur eine aktuell gültige Sitzung kann ohne erneute Passworteingabe weiterverwendet werden.
+- Benutzerverwaltung für Admins: Konten sperren (Grund und sofortige Sitzungsbeendigung) und entsperren. Admin-Konten sind vor versehentlicher Sperrung geschützt. Bereits veröffentlichte Spiele bleiben verfügbar, bis sie gesondert zurückgezogen werden.
 - Developer Studio: Spiele und Versionen pflegen; vorhandene EXE, MSI, ZIP, APK, IPA, DEB, RPM, AppImage, DMG und PKG hochladen.
 - MAGMA Shield: Upload in Quarantäne, automatischer ClamAV-Scan mit frischen Signaturen; ZIP, APK, IPA und verschachtelte ZIP-Inhalte werden innerhalb fester Limits entpackt und einzeln geprüft. Anzeige betroffener Dateipfade und Befunde. Wenn Scan, Dateiformat oder Builder fehlen/fehlschlagen, bleibt die Datei blockiert. Bei undurchsichtigen Formaten kann der Scanner den inneren Dateipfad nicht immer angeben; dann wird das Containerpaket genannt.
 - MAGMA Builder: Ein fertiges Windows-Spiel in einer ZIP mit ausgewählter EXE-Startdatei in einen NSIS-Installer verpacken. Keine Ausführung fremder Build-Skripte, keine beliebige Konvertierung zwischen Betriebssystemen und keine automatische Portierung von Quellcode. Andere Formate werden als vorhandene Pakete geprüft und verteilt.
@@ -49,11 +51,11 @@ Lade sie mit dem Ziel „Originaldatei“ und Plattform „Sonstige“ über das
 
 ## GitHub Builds und Releases
 
-Die Workflow-Datei `.github/workflows/build.yml` soll bei einem Push auf main oder manuell über Actions starten. Tests müssen erfolgreich sein; anschließend werden die Plattform-Builds erzeugt und als nummeriertes **Prerelease** mit SHA256SUMS.txt abgelegt. Die eingebundenen Actions und Abhängigkeiten benötigen Netzwerkzugriff auf GitHub-Runnern. Wenn das Repository noch privat ist, sind auch seine Releases nicht öffentlich.
+Der Windows-Launcher wird automatisch durch `.github/workflows/launcher-windows.yml` bei relevanten Änderungen gebaut. Der vollständige Plattform-Build `.github/workflows/build.yml` läuft manuell über Actions oder bei Tags mit Präfix platforms-v. Tests müssen erfolgreich sein; anschließend werden die Plattform-Builds erzeugt und als nummeriertes **Prerelease** mit SHA256SUMS.txt abgelegt. Die eingebundenen Actions und Abhängigkeiten benötigen Netzwerkzugriff auf GitHub-Runnern. Wenn das Repository noch privat ist, sind auch seine Releases nicht öffentlich.
 
 | Plattform | Ziel | Systemstatus |
 |---|---|---|
-| Windows x64 | EXE-Installer | Ohne Authenticode-Zertifikat unsigniert |
+| Windows x64 | Direkt startbarer EXE-Launcher (portable) | Ohne Authenticode-Zertifikat unsigniert |
 | Linux x64 | DEB, RPM, AppImage | Nicht mit Paket-Repository-Schlüssel signiert |
 | macOS | DMG, ZIP (Intel/ARM64) | Ohne Developer-ID nicht öffentlich notarisiert |
 | Android | APK | Debug-signierter Entwicklungsbuild |

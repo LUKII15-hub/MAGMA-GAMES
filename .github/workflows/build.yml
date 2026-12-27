@@ -1,7 +1,7 @@
 name: MAGMA application builds
 on:
   push:
-    branches: [main]
+    tags: ["platforms-v*"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r server/requirements.txt httpx
       - run: python -m unittest discover -s tests -v
-      - run: node --check server/static/app.js && node --check desktop/main.js
+      - run: node --check server/static/app.js && node --check server/static/launcher.js && node --check desktop/main.js
   desktop:
     needs: test
     strategy:
@@ -115,4 +115,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="v0.1.0-build.${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --prerelease --title "MAGMA GAMES 0.1.0 – Build ${GITHUB_RUN_NUMBER}" --notes "Entwicklungsrelease. Windows/macOS nicht öffentlich signiert; APK ist Debug-Build; IPA ist unsigned und NICHT installierbar. Benötigt den bereitgestellten HTTPS-Backend-Server. Nur erfolgreich gebaute Plattformen sind enthalten. SHA256SUMS.txt enthält Prüfsummen."
+          gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --prerelease --title "MAGMA GAMES 0.1.0 – Build ${GITHUB_RUN_NUMBER}" --notes "Entwicklungsrelease. Windows-Launcher/macOS nicht öffentlich signiert; APK ist Debug-Build; IPA ist unsigned und NICHT installierbar. Benötigt den bereitgestellten HTTPS-Backend-Server. Nur erfolgreich gebaute Plattformen sind enthalten. SHA256SUMS.txt enthält Prüfsummen."

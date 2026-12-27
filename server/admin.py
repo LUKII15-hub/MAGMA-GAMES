@@ -6,5 +6,5 @@ p=getpass.getpass("Neues Passwort: ")
 if len(p)<12 or p!=getpass.getpass("Wiederholen: "): raise SystemExit("Mindestens 12 Zeichen und identische Eingaben erforderlich.")
 with db() as c:
     if c.execute("SELECT 1 FROM users WHERE name=?",(sys.argv[1],)).fetchone(): raise SystemExit("Name existiert bereits.")
-    c.execute("INSERT INTO users VALUES(?,?,?,1)",(uid(),sys.argv[1],password_hash(p)))
+    c.execute("INSERT INTO users(id,name,password,admin) VALUES(?,?,?,1)",(uid(),sys.argv[1],password_hash(p)))
 print("Administrator erstellt.")

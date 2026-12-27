@@ -1,6 +1,25 @@
 <!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#100e13"><title>MAGMA GAMES</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.webmanifest"><script defer src="/app.js"></script></head>
-<body><header><a class="brand" href="#home"><span class="mark">M</span><span>MAGMA <b>GAMES</b></span></a><nav id="nav"><button data-page="home" class="active">Home</button><button data-page="store">Store</button><button data-page="library">Bibliothek</button><button data-page="studio">Developer Studio</button></nav><div class="row"><a class="button small" href="/download.html">Launcher herunterladen</a><button id="account" class="outline">Anmelden</button></div></header>
-<main id="main" aria-live="polite"></main><footer><span>MAGMA GAMES · Lukii</span><span>Spiele aus der Community. Prüfergebnisse sind keine Sicherheitsgarantie.</span></footer>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#100e13"><title>MAGMA GAMES</title><link rel="stylesheet" href="/style.css"><link rel="manifest" href="/manifest.webmanifest"><script defer src="/app.js"></script></head>
+<body class="app-shell">
+<aside class="sidebar">
+ <a class="brand side-brand" href="#home" aria-label="MAGMA GAMES Home"><span class="mark">M</span><span class="brand-word">MAGMA <b>GAMES</b></span></a>
+ <nav id="nav" class="side-nav" aria-label="Hauptnavigation">
+  <button data-page="home" class="active" aria-label="Home"><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-label">Home</span></button>
+  <button data-page="store" aria-label="Store"><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-label">Store</span></button>
+  <button data-page="library" aria-label="Bibliothek"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Bibliothek</span></button>
+  <button data-page="wishlist" aria-label="Wunschliste"><span class="nav-icon" aria-hidden="true">♡</span><span class="nav-label">Wunschliste</span></button>
+  <button id="desktop-downloads" type="button" hidden aria-label="Downloads"><span class="nav-icon" aria-hidden="true">↓</span><span class="nav-label">Downloads</span></button>
+  <div class="nav-divider"></div>
+  <button data-page="studio" aria-label="Developer Studio"><span class="nav-icon" aria-hidden="true">◇</span><span class="nav-label">Developer Studio</span></button>
+  <button data-page="admin" hidden aria-label="Benutzerverwaltung"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Benutzerverwaltung</span></button>
+ </nav>
+ <div class="sidebar-bottom">
+  <a id="web-download" class="button side-download" href="/download.html"><span class="nav-icon" aria-hidden="true">↓</span><span class="nav-label">Launcher herunterladen</span></a>
+  <button id="account" class="outline account-button" aria-label="Konto">Anmelden</button>
+ </div>
+</aside>
+<main id="main" aria-live="polite"></main>
+<footer><span>MAGMA GAMES · Lukii</span><span>Prüfergebnisse sind keine Sicherheitsgarantie.</span></footer>
 <dialog id="dialog"><form method="dialog" class="dialog-close"><button aria-label="Schließen">×</button></form><div id="modal"></div></dialog><div id="toast" role="status"></div>
 </body></html>

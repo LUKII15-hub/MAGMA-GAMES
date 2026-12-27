@@ -42,7 +42,7 @@ async def protection(request,call_next):
 def user(req,required=True):
     t=req.cookies.get("magma_session","")
     with db() as c:
-        u=c.execute("SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?",(hashlib.sha256(t.encode()).hexdigest(),now())).fetchone()
+        u=c.execute("SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>? AND u.blocked=0",(hashlib.sha256(t.encode()).hexdigest(),now())).fetchone()
     if not u and required: raise HTTPException(401,"Bitte anmelden.")
     return u
 def own(c,gid,u):
@@ -52,6 +52,8 @@ def own(c,gid,u):
 class Login(BaseModel):
     name: str=Field(min_length=3,max_length=32)
     password: str=Field(min_length=10,max_length=128)
+class BlockRequest(BaseModel):
+    reason: str=Field(default="",max_length=300)
 class Game(BaseModel):
     title: str=Field(min_length=1,max_length=100)
     description: str=Field(max_length=4000)
@@ -65,7 +67,11 @@ class Release(BaseModel):
 def login_cookie(r,u):
     token=secrets.token_urlsafe(32)
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
         c.execute("DELETE FROM sessions WHERE expires<?",(now(),))
+        fresh=c.execute("SELECT blocked,block_reason FROM users WHERE id=?",(u["id"],)).fetchone()
+        if not fresh or fresh["blocked"]:
+            raise HTTPException(403,"Konto gesperrt."+((" Grund: "+fresh["block_reason"]) if fresh and fresh["block_reason"] else ""))
         c.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now()+7*86400))
     r.set_cookie("magma_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=7*86400,path="/")
     return {"name":u["name"],"admin":bool(u["admin"])}
@@ -75,7 +81,7 @@ def register(v:Login,req:Request,response:Response):
     if os.environ.get("MAGMA_REGISTRATION","closed")!="open": raise HTTPException(403,"Registrierung derzeit geschlossen. Betreiber kann sie aktivieren.")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+",v.name): raise HTTPException(400,"Ungültiger Benutzername.")
     with db() as c:
-        try: c.execute("INSERT INTO users VALUES(?,?,?,0)",(uid(),v.name,password_hash(v.password)))
+        try: c.execute("INSERT INTO users(id,name,password,admin) VALUES(?,?,?,0)",(uid(),v.name,password_hash(v.password)))
         except sqlite3.IntegrityError: raise HTTPException(409,"Name bereits vergeben.")
         u=c.execute("SELECT * FROM users WHERE name=?",(v.name,)).fetchone()
     return login_cookie(response,u)
@@ -95,6 +101,33 @@ def logout(req:Request,response:Response):
 def me(req:Request):
     u=user(req,False)
     return {"name":u["name"],"admin":bool(u["admin"])} if u else None
+def require_admin(req):
+    u=user(req)
+    if not u["admin"]: raise HTTPException(403,"Nur Administratoren.")
+    return u
+@app.get("/api/admin/users")
+def admin_users(req:Request):
+    require_admin(req)
+    with db() as c:
+        return [dict(r) for r in c.execute("SELECT id,name,admin,blocked,block_reason,blocked_at FROM users ORDER BY name COLLATE NOCASE")]
+@app.post("/api/admin/users/{target_id}/block")
+def block_user(target_id:str,v:BlockRequest,req:Request):
+    admin=require_admin(req)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        target=c.execute("SELECT id,admin FROM users WHERE id=?",(target_id,)).fetchone()
+        if not target: raise HTTPException(404,"Konto nicht gefunden.")
+        if target["id"]==admin["id"] or target["admin"]: raise HTTPException(409,"Administratorkonten sind vor Sperrungen geschützt.")
+        c.execute("UPDATE users SET blocked=1,block_reason=?,blocked_at=? WHERE id=?",(v.reason.strip() or "Durch die Administration gesperrt.",now(),target_id))
+        c.execute("DELETE FROM sessions WHERE uid=?",(target_id,))
+    return {"ok":True}
+@app.post("/api/admin/users/{target_id}/unblock")
+def unblock_user(target_id:str,req:Request):
+    require_admin(req)
+    with db() as c:
+        if c.execute("UPDATE users SET blocked=0,block_reason=NULL,blocked_at=NULL WHERE id=?",(target_id,)).rowcount!=1:
+            raise HTTPException(404,"Konto nicht gefunden.")
+    return {"ok":True}
 def game_json(c,g):
     r=c.execute("SELECT * FROM releases WHERE game=? AND state='published' ORDER BY published_at DESC",(g["id"],)).fetchall()
     return {**{k:g[k] for k in ("id","title","description","release_date","logo","banner")},"releases":[public_release(x) for x in r]}
@@ -119,6 +152,23 @@ def add_library(gid:str,req:Request):
 def remove_library(gid:str,req:Request):
     u=user(req)
     with db() as c: c.execute("DELETE FROM library WHERE uid=? AND game=?",(u["id"],gid))
+    return {"ok":True}
+@app.get("/api/wishlist")
+def wishlist(req:Request):
+    u=user(req)
+    with db() as c:
+        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN wishlist ON game=games.id WHERE uid=?",(u["id"],))]
+@app.post("/api/wishlist/{gid}")
+def add_wishlist(gid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM releases WHERE game=? AND state='published'",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
+        c.execute("INSERT OR IGNORE INTO wishlist VALUES(?,?)",(u["id"],gid))
+    return {"ok":True}
+@app.delete("/api/wishlist/{gid}")
+def remove_wishlist(gid:str,req:Request):
+    u=user(req)
+    with db() as c: c.execute("DELETE FROM wishlist WHERE uid=? AND game=?",(u["id"],gid))
     return {"ok":True}
 @app.get("/api/studio")
 def studio(req:Request):
