@@ -33,9 +33,7 @@
     },
     "win": {
       "target": [
-        "nsis",
-        "portable",
-        "msi"
+        "nsis"
       ],
       "icon": "icon.ico"
     },
@@ -43,9 +41,6 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "artifactName": "MAGMA-GAMES-${version}-Windows-Setup-${arch}.${ext}"
-    },
-    "portable": {
-      "artifactName": "MAGMA-GAMES-${version}-Windows-Portable-${arch}.${ext}"
     },
     "mac": {
       "target": [

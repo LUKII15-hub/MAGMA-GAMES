@@ -53,7 +53,7 @@ Die Workflow-Datei `.github/workflows/build.yml` soll bei einem Push auf main od
 
 | Plattform | Ziel | Systemstatus |
 |---|---|---|
-| Windows x64 | EXE-Installer, portable EXE, MSI | Ohne Authenticode-Zertifikat unsigniert |
+| Windows x64 | EXE-Installer | Ohne Authenticode-Zertifikat unsigniert |
 | Linux x64 | DEB, RPM, AppImage | Nicht mit Paket-Repository-Schlüssel signiert |
 | macOS | DMG, ZIP (Intel/ARM64) | Ohne Developer-ID nicht öffentlich notarisiert |
 | Android | APK | Debug-signierter Entwicklungsbuild |

@@ -50,7 +50,6 @@ jobs:
           name: magma-${{ matrix.name }}
           path: |
             desktop/dist/*.exe
-            desktop/dist/*.msi
             desktop/dist/*.deb
             desktop/dist/*.rpm
             desktop/dist/*.AppImage
@@ -110,7 +109,7 @@ jobs:
       - run: |
           cd artifacts
           test -n "$(find . -maxdepth 1 -type f -print -quit)"
-          find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
