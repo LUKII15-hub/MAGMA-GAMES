@@ -1,0 +1,28 @@
+name: Publish already-built MAGMA packages
+on:
+  push:
+    branches: [release-recovery]
+    paths: ['.github/workflows/release-recovery.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 52134528203
+          pattern: magma-*
+          merge-multiple: true
+          path: artifacts
+      - run: |
+          cd artifacts
+          test -n "$(find . -maxdepth 1 -type f -print -quit)"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.1.0-build.1 artifacts/* --target ba62e68daec6cdad09226d08ff800e73f0ffaeb2 --prerelease --title "MAGMA GAMES 0.1.0 – Windows und macOS" --notes "Erste erfolgreich gebaute Pakete aus Build 1. Windows und macOS unsigniert; iOS IPA unsigned und NICHT installierbar. Der korrigierte Komplettbuild für Linux und Android läuft separat. Der Client benötigt den HTTPS-Backend-Server."
