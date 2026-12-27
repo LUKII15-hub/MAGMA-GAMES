@@ -1,0 +1,65 @@
+# Shared Traefik deployment: does not bind host ports or replace gamepanel.
+# Start: sudo docker compose -p magma-games -f compose.traefik.yml up -d --build
+services:
+  web:
+    build: ./server
+    command:
+      - uvicorn
+      - app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "${MAGMA_TRUST_PROXY:-127.0.0.1}"
+    environment:
+      MAGMA_ORIGIN: "${MAGMA_ORIGIN:?Set MAGMA_ORIGIN in .env}"
+      MAGMA_REGISTRATION: "${MAGMA_REGISTRATION:-closed}"
+      MAGMA_SELF_PUBLISH: "${MAGMA_SELF_PUBLISH:-no}"
+      MAGMA_MAX_UPLOAD: "${MAGMA_MAX_UPLOAD:-268435456}"
+    volumes:
+      - magma-data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    expose: ["8080"]
+    networks: [default, edge]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: gamepanel-edge
+      traefik.http.routers.magma-games.rule: "Host(`${MAGMA_DOMAIN:?Set MAGMA_DOMAIN in .env}`)"
+      traefik.http.routers.magma-games.entrypoints: websecure
+      traefik.http.routers.magma-games.tls: "true"
+      traefik.http.routers.magma-games.tls.certresolver: le
+      traefik.http.routers.magma-games.service: magma-games
+      traefik.http.services.magma-games.loadbalancer.server.port: "8080"
+  worker:
+    build: ./server
+    env_file: .env
+    environment:
+      MAGMA_MAX_UPLOAD: "${MAGMA_MAX_UPLOAD:-268435456}"
+      MAGMA_MAX_EXPANDED: "${MAGMA_MAX_EXPANDED:-536870912}"
+    command: ["sh", "worker.sh"]
+    volumes:
+      - magma-data:/data
+      - signatures:/var/lib/clamav
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=2g"]
+    mem_limit: 4g
+    cpus: 1.5
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: [default]
+    labels:
+      traefik.enable: "false"
+networks:
+  edge:
+    external: true
+    name: gamepanel-edge
+volumes:
+  magma-data:
+  signatures:
