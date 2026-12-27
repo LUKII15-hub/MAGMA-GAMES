@@ -49,5 +49,18 @@ function create(){win=new BrowserWindow({width:1280,height:820,minWidth:750,minH
 ipcMain.handle('magma:connect',async(event,url)=>{if(event.sender!==win.webContents||event.senderFrame.url!==setup)throw Error('Unzulässige Anfrage');return connect(url)});
 ipcMain.handle('magma:open-downloads',async event=>{if(event.sender!==win.webContents||!origin||new URL(event.senderFrame.url).origin!==origin)throw Error('Unzulässige Anfrage');await fs.mkdir(games(),{recursive:true});const error=await shell.openPath(games());if(error)throw Error(error);return true});
 app.on('web-contents-created',(_e,c)=>c.on('will-attach-webview',e=>e.preventDefault()));
+// A portable launcher has no installer: create/update only our own Desktop shortcut.
+async function ensureDesktopShortcut(){
+ if(process.platform!=='win32'||!app.isPackaged)return false;
+ const target=process.env.PORTABLE_EXECUTABLE_FILE;
+ if(!target||!path.isAbsolute(target)||path.extname(target).toLowerCase()!=='.exe')return false;
+ try{
+  if(!(await fs.stat(target)).isFile())return false;
+  const shortcut=path.join(app.getPath('desktop'),'MAGMA-GAMES.lnk'),description='MAGMA-GAMES Launcher';
+  let exists=false;try{await fs.access(shortcut);exists=true}catch{}
+  if(exists){let previous;try{previous=shell.readShortcutLink(shortcut)}catch{return false}if(previous.description!==description)return false;}
+  return shell.writeShortcutLink(shortcut,exists?'update':'create',{target,cwd:path.dirname(target),description,icon:target,iconIndex:0,appUserModelId:'net.magmagames.launcher'});
+ }catch{return false}
+}
 if(process.platform==='win32')app.setAppUserModelId('net.magmagames.launcher');
-if(!app.requestSingleInstanceLock())app.quit();else{app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});app.whenReady().then(async()=>{await loadHistory();create()})};app.on('window-all-closed',()=>app.quit());
+if(!app.requestSingleInstanceLock())app.quit();else{app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});app.whenReady().then(async()=>{await loadHistory();create();ensureDesktopShortcut().catch(()=>{})})};app.on('window-all-closed',()=>app.quit());
