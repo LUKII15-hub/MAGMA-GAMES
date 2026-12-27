@@ -2,22 +2,71 @@
   "name": "magma-games",
   "version": "0.1.0",
   "description": "MAGMA GAMES desktop launcher",
-  "author": {"name":"Lukii"},
-  "main":"main.js",
-  "private":true,
-  "scripts":{"start":"electron .","dist":"electron-builder --publish never"},
-  "devDependencies":{"electron":"45.8.2","electron-builder":"^26.0.12"},
-  "build":{
-    "appId":"net.magmagames.launcher",
-    "productName":"MAGMA GAMES",
-    "artifactName":"MAGMA-GAMES-${version}-${os}-${arch}.${ext}",
-    "files":["main.js","preload.js","setup.html","setup.js","icon.ico","icon.png"],
-    "directories":{"output":"dist"},
-    "win":{"target":["nsis","portable","msi"],"icon":"icon.ico"},
-    "nsis":{"oneClick":false,"allowToChangeInstallationDirectory":true,"artifactName":"MAGMA-GAMES-${version}-Windows-Setup-${arch}.${ext}"},
-    "portable":{"artifactName":"MAGMA-GAMES-${version}-Windows-Portable-${arch}.${ext}"},
-    "mac":{"target":["dmg","zip"],"category":"public.app-category.games","icon":"icon.png","identity":null},
-    "linux":{"target":["AppImage","deb","rpm"],"category":"Game","icon":"icon.png","maintainer":"Lukii"},
-    "publish":null
-  }
+  "author": {
+    "name": "Lukii",
+    "email": "286075906+LUKII15-hub@users.noreply.github.com"
+  },
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "net.magmagames.launcher",
+    "productName": "MAGMA GAMES",
+    "artifactName": "MAGMA-GAMES-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "setup.html",
+      "setup.js",
+      "icon.ico",
+      "icon.png"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable",
+        "msi"
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "MAGMA-GAMES-${version}-Windows-Setup-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "MAGMA-GAMES-${version}-Windows-Portable-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.games",
+      "icon": "icon.png",
+      "identity": null
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ],
+      "category": "Game",
+      "icon": "icon.png",
+      "maintainer": "Lukii <286075906+LUKII15-hub@users.noreply.github.com>"
+    },
+    "publish": null
+  },
+  "homepage": "https://github.com/LUKII15-hub/MAGMA-GAMES"
 }

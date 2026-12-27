@@ -69,6 +69,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+      - uses: android-actions/setup-android@v4
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - working-directory: mobile/android
         run: gradle assembleDebug --no-daemon
@@ -95,7 +96,8 @@ jobs:
           name: magma-ios-unsigned
           path: mobile/ios/out/*.ipa
   release:
-    needs: [desktop, android, ios]
+    needs: [test, desktop, android, ios]
+    if: ${{ always() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -107,10 +109,11 @@ jobs:
           merge-multiple: true
       - run: |
           cd artifacts
+          test -n "$(find . -maxdepth 1 -type f -print -quit)"
           find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           tag="v0.1.0-build.${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --prerelease --title "MAGMA GAMES 0.1.0 – Build ${GITHUB_RUN_NUMBER}" --notes "Entwicklungsrelease. Windows/macOS nicht öffentlich signiert; APK ist Debug-Build; IPA ist unsigned und NICHT installierbar. Benötigt den bereitgestellten HTTPS-Backend-Server. SHA256SUMS.txt enthält Prüfsummen."
+          gh release create "$tag" artifacts/* --target "$GITHUB_SHA" --prerelease --title "MAGMA GAMES 0.1.0 – Build ${GITHUB_RUN_NUMBER}" --notes "Entwicklungsrelease. Windows/macOS nicht öffentlich signiert; APK ist Debug-Build; IPA ist unsigned und NICHT installierbar. Benötigt den bereitgestellten HTTPS-Backend-Server. Nur erfolgreich gebaute Plattformen sind enthalten. SHA256SUMS.txt enthält Prüfsummen."
