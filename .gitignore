@@ -1,0 +1,11 @@
+.env
+data/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+*.pfx
+*.p12
+*.keystore
+*.mobileprovision
+*.jks

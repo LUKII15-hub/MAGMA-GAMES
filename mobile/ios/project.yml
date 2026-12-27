@@ -1,0 +1,21 @@
+name: MAGMAGames
+options:
+  bundleIdPrefix: net.magmagames
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  MAGMAGames:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.magmagames.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: MAGMA GAMES
+        INFOPLIST_KEY_LSRequiresIPhoneOS: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+        SWIFT_VERSION: "5.0"

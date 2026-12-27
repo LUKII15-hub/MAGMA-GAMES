@@ -1,0 +1,45 @@
+services:
+  web:
+    build: ./server
+    environment:
+      MAGMA_ORIGIN: ${MAGMA_ORIGIN}
+      MAGMA_REGISTRATION: ${MAGMA_REGISTRATION:-closed}
+      MAGMA_SELF_PUBLISH: ${MAGMA_SELF_PUBLISH:-no}
+      MAGMA_MAX_UPLOAD: ${MAGMA_MAX_UPLOAD:-536870912}
+    volumes:
+      - magma-data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    expose: ["8080"]
+  worker:
+    build: ./server
+    env_file: .env
+    command: ["sh","worker.sh"]
+    volumes:
+      - magma-data:/data
+      - signatures:/var/lib/clamav
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=3g"]
+    mem_limit: 4g
+    cpus: 2
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+  proxy:
+    image: caddy:2
+    environment:
+      MAGMA_DOMAIN: ${MAGMA_DOMAIN}
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+volumes:
+  magma-data:
+  signatures:
+  caddy-data:
+  caddy-config:

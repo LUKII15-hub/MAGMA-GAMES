@@ -1,1 +1,89 @@
-# MAGMA-GAMES
+# MAGMA GAMES
+
+Spieleplattform von Lukii · Version 0.1.0 (Entwicklungsrelease)
+
+**Funktionsfähiger erster Stand, kein fertig betriebener öffentlicher Store.** Das Backend, die Spielverwaltung, die Upload- und Freigabewege sowie der Desktop-Client sind implementiert. Die nativen Builds laufen in GitHub Actions. Ein HTTPS-Server muss eingerichtet werden, bevor die Clients sich verbinden können. Die Plattform muss vor allgemeinem öffentlichem Betrieb sicherheitstechnisch geprüft und moderiert werden.
+
+## Funktionen
+
+- Home mit Titel, Spielelogo, Banner, Veröffentlichungsdatum, Store-Suche und persönlicher Bibliothek.
+- Developer Studio: Spiele und Versionen pflegen; vorhandene EXE, MSI, ZIP, APK, IPA, DEB, RPM, AppImage, DMG und PKG hochladen.
+- MAGMA Shield: Upload in Quarantäne, automatischer ClamAV-Scan mit frischen Signaturen; ZIP, APK, IPA und verschachtelte ZIP-Inhalte werden innerhalb fester Limits entpackt und einzeln geprüft. Anzeige betroffener Dateipfade und Befunde. Wenn Scan, Dateiformat oder Builder fehlen/fehlschlagen, bleibt die Datei blockiert. Bei undurchsichtigen Formaten kann der Scanner den inneren Dateipfad nicht immer angeben; dann wird das Containerpaket genannt.
+- MAGMA Builder: Ein fertiges Windows-Spiel in einer ZIP mit ausgewählter EXE-Startdatei in einen NSIS-Installer verpacken. Keine Ausführung fremder Build-Skripte, keine beliebige Konvertierung zwischen Betriebssystemen und keine automatische Portierung von Quellcode. Andere Formate werden als vorhandene Pakete geprüft und verteilt.
+- Jede neue Version durchläuft den gleichen Workflow. Nicht veröffentlichte und zurückgezogene Versionen können nicht vom öffentlichen Download-Endpunkt bezogen werden. Nach bestandenem Scan verhindert standardmäßig ein Admin-Gate die ungeprüfte öffentliche Publikation.
+- Desktop: eigenständiges Electron-Fenster, Serveradresse beim ersten Start, Downloads in ein eigenes Verzeichnis. SHA-256-Abgleich mit dem veröffentlichten Release und Benutzerentscheidung, ob der Downloadordner geöffnet wird. Kein automatischer Start fremder EXE.
+- Android-/iOS-Clients sind sichere Portal-WebViews ohne native JavaScript-Brücke; Downloads werden bewusst im Browser geöffnet. Kein automatisches Installieren von Apps.
+- Optionale KI-Erklärung von Scanbefunden auf dem Server (kein alleiniger Freigabeentscheid, keine hochgeladenen Dateien an die OpenAI API).
+
+## Debian-VPS (separat vom Minecraft-Server)
+
+Voraussetzungen: Docker Engine **mit Compose v2**, ein eigener DNS-Name, der auf den VPS zeigt, freie Ports TCP 80/443, mindestens ca. 4 GB frei verfügbares RAM für den Scanner und genügend Speicher für Uploads. NAT/Firewall und DNS vorher prüfen. Die Kommandos gelten für einen dedizierten VPS bzw. eine separate Bereitstellung. Wenn bereits ein Reverse Proxy auf 80/443 läuft, die Caddy-Konfiguration und Ports anpassen statt ihn zu überschreiben.
+
+```bash
+git clone https://github.com/LUKII15-hub/MAGMA-GAMES.git
+cd MAGMA-GAMES
+cp .env.example .env
+nano .env
+```
+
+Setze `MAGMA_DOMAIN` und `MAGMA_ORIGIN` auf **deine echte Domain**. Standardmäßig ist die Registrierung geschlossen. Erstelle zuerst das Administratorkonto, dann erlaube bei Bedarf Registrierung über `MAGMA_REGISTRATION=open`. Passwörter werden nicht in Dateien oder GitHub eingetragen.
+
+```bash
+docker compose build
+docker compose up -d
+docker compose exec web python admin.py Lukii
+docker compose logs -f worker
+```
+
+Im Browser die HTTPS-Domain öffnen. Als Lukii anmelden. Erstes Spiel anlegen, Logo/Banner setzen, Version und Datei hochladen. Auf das echte Scanergebnis warten. Erst bei „Bereit zum Veröffentlichen“ kann die Freigabe erfolgen. Standardmäßig nur Administratoren. Die öffentliche Store-Ansicht zeigt ausschließlich veröffentlichte Spiele. Die Konfiguration `MAGMA_SELF_PUBLISH=yes` erlaubt Selbstveröffentlichung nach bestandenem Scan; für den öffentlichen Betrieb nicht empfohlen.
+
+## Testspiele
+
+Zwei original erstellte kleine HTML-Spiele befinden sich in `examples/`. Erzeuge die ZIPs mit:
+
+```bash
+python3 examples/package.py
+```
+
+Lade sie mit dem Ziel „Originaldatei“ und Plattform „Sonstige“ über das Studio hoch. Beide ZIPs müssen den echten Scan bestehen und manuell veröffentlicht werden. Nach Download entpacken und `index.html` lokal im Browser öffnen. Es werden keine fremden Spiele mitgeliefert.
+
+## GitHub Builds und Releases
+
+Die Workflow-Datei `.github/workflows/build.yml` soll bei einem Push auf main oder manuell über Actions starten. Tests müssen erfolgreich sein; anschließend werden die Plattform-Builds erzeugt und als nummeriertes **Prerelease** mit SHA256SUMS.txt abgelegt. Die eingebundenen Actions und Abhängigkeiten benötigen Netzwerkzugriff auf GitHub-Runnern. Wenn das Repository noch privat ist, sind auch seine Releases nicht öffentlich.
+
+| Plattform | Ziel | Systemstatus |
+|---|---|---|
+| Windows x64 | EXE-Installer, portable EXE, MSI | Ohne Authenticode-Zertifikat unsigniert |
+| Linux x64 | DEB, RPM, AppImage | Nicht mit Paket-Repository-Schlüssel signiert |
+| macOS | DMG, ZIP (Intel/ARM64) | Ohne Developer-ID nicht öffentlich notarisiert |
+| Android | APK | Debug-signierter Entwicklungsbuild |
+| iOS | IPA (explizit UNSIGNED) | Nicht installierbar; Apple-Signierung erforderlich |
+
+Eine GitHub-Release-Datei ist keine Freigabe durch den MAGMA-Spielscanner. Für die eigenen Launcher-Binaries sind vor einem offiziellen Release zusätzlich unabhängige Scans, Signierung, Test auf den Zielsystemen und manuelle Freigabe nötig. Es wird nicht garantiert, dass ein Anti-Virus-Programm keine Erkennung meldet. Kein Umgehen von Endpoint-Schutz oder SmartScreen.
+
+## KI und Schlüssel
+
+Optional auf dem VPS in `.env` einen eigenen OpenAI-API-Key eintragen (`OPENAI_API_KEY`), der nur dem Scanner-Worker zur Verfügung steht. Standardmodell ist über `MAGMA_AI_MODEL` einstellbar. Ohne Schlüssel gibt es weiterhin echte ClamAV-Ergebnisse; die KI-Erklärung ist dann deaktiviert. Der Schlüssel muss von einem berechtigten API-Konto kommen, wird nicht in die Clients, GitHub-Repo oder Logs geschrieben. Keine Dateiübermittlung an die KI; nur Scan-Metadaten. API-Nutzung kann Kosten verursachen.
+
+## Herausgeber „Lukii“
+
+In den App-Metadaten steht Lukii. Der Windows-Dialog „Verifizierter Herausgeber“ benötigt ein vertrauenswürdiges Authenticode-Signaturzertifikat bzw. einen Signaturdienst mit verifizierter Identität. Der angezeigte Herausgeber entspricht dessen bescheinigtem Namen, nicht einem beliebigen Text. Private Schlüssel ausschließlich bei einem geschützten Signaturdienst bzw. als entsprechend zulässige, eingeschränkte CI-Credentials verwenden. Apple benötigt eigene Signier-/Verteilungsnachweise. APK-Release-Key sicher verwahren und bei späteren Updates wiederverwenden. Der vorliegende Workflow signiert **nicht** mit einem solchen Zertifikat.
+
+## Lokale Tests
+
+```bash
+python -m pip install -r server/requirements.txt httpx
+python -m unittest discover -s tests -v
+node --check server/static/app.js
+node --check desktop/main.js
+```
+
+Die Unit-/Integrationstests verwenden an manchen Stellen einen Scanner-Stub, um die Zustandsübergänge und Blockaden zu testen. Das ist kein echter Virentest. Es wird zusätzlich der Fehlerfall ohne Scanner geprüft.
+
+## Vor öffentlichem Produktivbetrieb
+
+- Sicherheitsreview, Live-Scans mit aktueller ClamAV-Datenbank sowie Plattformtest der nativen Pakete. Keine 100%-Garantie gegen Malware; statische Prüfung erkennt nicht alle Bedrohungen. Keine Ausführung untrusted game code auf dem VPS.
+- Scanner/Builder für öffentliches Upload-Aufkommen in getrennten Sandboxen bzw. isolierten VMs mit Ressourcenlimits, begrenztem Netzwerk und separater Datenablage betreiben. Der aktuelle erste Stand verwendet zwei unprivilegierte Container mit gemeinsamem Volume. Das ist keine starke Sandbox für absichtlich bösartige Parser-Angriffe.
+- Speicherquoten, Löschen abgebrochener Uploads, Backups, Monitoring, Malware-Response, Passwort-Reset, E-Mail-Verifizierung, kontinuierliche Neubewertung älterer Releases und Moderations-/Meldeprozess ergänzen.
+- Rechtliche Anforderungen, Datenschutz, Nutzungsbedingungen und Rechte an Spielen prüfen. Nur eigene oder autorisiert zu verteilende Programme veröffentlichen.
+- Keine automatische systemweite App-Installation oder universelle Portierung: Der Launcher lädt freigegebene Pakete herunter; Nutzer installieren sie nach eigener Entscheidung.

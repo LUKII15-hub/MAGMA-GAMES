@@ -1,0 +1,1 @@
+document.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();try{await window.magma.connect(document.querySelector('#server').value)}catch(err){document.querySelector('#error').textContent=err.message}});

@@ -1,0 +1,6 @@
+{$MAGMA_DOMAIN} {
+  request_body {
+    max_size 550MB
+  }
+  reverse_proxy web:8080
+}

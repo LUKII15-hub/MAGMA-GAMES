@@ -1,0 +1,228 @@
+import os, json, re, secrets, time, threading
+from collections import defaultdict, deque
+from datetime import date
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from PIL import Image, ImageOps
+from io import BytesIO
+from core import *
+app=FastAPI(title="MAGMA GAMES",docs_url=None,redoc_url=None,openapi_url=None)
+init()
+PUBLIC_ORIGIN=os.environ.get("MAGMA_ORIGIN","http://127.0.0.1:8080").rstrip("/")
+SECURE=PUBLIC_ORIGIN.startswith("https://")
+attempts=defaultdict(deque)
+lock=threading.Lock()
+def rate(req, tag,limit,seconds):
+    ip=req.client.host if req.client else "unknown"
+    key=(tag,ip)
+    with lock:
+        q=attempts[key]; t=time.monotonic()
+        while q and t-q[0]>seconds: q.popleft()
+        if len(q)>=limit: raise HTTPException(429,"Zu viele Anfragen. Bitte warten.")
+        q.append(t)
+        if len(attempts)>10000:
+            for k in list(attempts)[:1000]:
+                if not attempts[k] or t-attempts[k][-1]>3600: attempts.pop(k,None)
+@app.middleware("http")
+async def protection(request,call_next):
+    if request.method not in ("GET","HEAD","OPTIONS"):
+        if request.headers.get("origin")!=PUBLIC_ORIGIN:
+            return Response("Ungültiger Ursprung",status_code=403)
+    response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="no-referrer"
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    if SECURE: response.headers["Strict-Transport-Security"]="max-age=31536000"
+    if request.url.path.startswith("/api"): response.headers["Cache-Control"]="no-store"
+    return response
+def user(req,required=True):
+    t=req.cookies.get("magma_session","")
+    with db() as c:
+        u=c.execute("SELECT u.* FROM users u JOIN sessions s ON s.uid=u.id WHERE s.token=? AND s.expires>?",(hashlib.sha256(t.encode()).hexdigest(),now())).fetchone()
+    if not u and required: raise HTTPException(401,"Bitte anmelden.")
+    return u
+def own(c,gid,u):
+    g=c.execute("SELECT * FROM games WHERE id=?",(gid,)).fetchone()
+    if not g or (g["owner"]!=u["id"] and not u["admin"]): raise HTTPException(404,"Spiel nicht gefunden")
+    return g
+class Login(BaseModel):
+    name: str=Field(min_length=3,max_length=32)
+    password: str=Field(min_length=10,max_length=128)
+class Game(BaseModel):
+    title: str=Field(min_length=1,max_length=100)
+    description: str=Field(max_length=4000)
+    release_date: date
+class Release(BaseModel):
+    version: str=Field(min_length=1,max_length=40)
+    platform: str
+    filename: str
+    target: str="original"
+    entry: str=Field(default="",max_length=200)
+def login_cookie(r,u):
+    token=secrets.token_urlsafe(32)
+    with db() as c:
+        c.execute("DELETE FROM sessions WHERE expires<?",(now(),))
+        c.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now()+7*86400))
+    r.set_cookie("magma_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=7*86400,path="/")
+    return {"name":u["name"],"admin":bool(u["admin"])}
+@app.post("/api/register")
+def register(v:Login,req:Request,response:Response):
+    rate(req,"register",6,3600)
+    if os.environ.get("MAGMA_REGISTRATION","closed")!="open": raise HTTPException(403,"Registrierung derzeit geschlossen. Betreiber kann sie aktivieren.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+",v.name): raise HTTPException(400,"Ungültiger Benutzername.")
+    with db() as c:
+        try: c.execute("INSERT INTO users VALUES(?,?,?,0)",(uid(),v.name,password_hash(v.password)))
+        except sqlite3.IntegrityError: raise HTTPException(409,"Name bereits vergeben.")
+        u=c.execute("SELECT * FROM users WHERE name=?",(v.name,)).fetchone()
+    return login_cookie(response,u)
+@app.post("/api/login")
+def login(v:Login,req:Request,response:Response):
+    rate(req,"login",12,300)
+    with db() as c: u=c.execute("SELECT * FROM users WHERE name=? COLLATE NOCASE",(v.name,)).fetchone()
+    if not u or not password_ok(v.password,u["password"]): raise HTTPException(401,"Anmeldung fehlgeschlagen.")
+    return login_cookie(response,u)
+@app.post("/api/logout")
+def logout(req:Request,response:Response):
+    t=req.cookies.get("magma_session","")
+    with db() as c: c.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(t.encode()).hexdigest(),))
+    response.delete_cookie("magma_session",path="/")
+    return {"ok":True}
+@app.get("/api/me")
+def me(req:Request):
+    u=user(req,False)
+    return {"name":u["name"],"admin":bool(u["admin"])} if u else None
+def game_json(c,g):
+    r=c.execute("SELECT * FROM releases WHERE game=? AND state='published' ORDER BY published_at DESC",(g["id"],)).fetchall()
+    return {**{k:g[k] for k in ("id","title","description","release_date","logo","banner")},"releases":[public_release(x) for x in r]}
+@app.get("/api/catalog")
+def catalog():
+    with db() as c:
+        rows=c.execute("SELECT * FROM games WHERE EXISTS (SELECT 1 FROM releases WHERE game=games.id AND state='published') ORDER BY created DESC").fetchall()
+        return [game_json(c,g) for g in rows]
+@app.get("/api/library")
+def library(req:Request):
+    u=user(req)
+    with db() as c:
+        return [game_json(c,g) for g in c.execute("SELECT games.* FROM games JOIN library ON game=games.id WHERE uid=?",(u["id"],))]
+@app.post("/api/library/{gid}")
+def add_library(gid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        if not c.execute("SELECT 1 FROM releases WHERE game=? AND state='published'",(gid,)).fetchone(): raise HTTPException(404,"Nicht veröffentlicht")
+        c.execute("INSERT OR IGNORE INTO library VALUES(?,?)",(u["id"],gid))
+    return {"ok":True}
+@app.delete("/api/library/{gid}")
+def remove_library(gid:str,req:Request):
+    u=user(req)
+    with db() as c: c.execute("DELETE FROM library WHERE uid=? AND game=?",(u["id"],gid))
+    return {"ok":True}
+@app.get("/api/studio")
+def studio(req:Request):
+    u=user(req)
+    with db() as c:
+        games=c.execute("SELECT * FROM games WHERE owner=? OR ?=1 ORDER BY created DESC",(u["id"],u["admin"])).fetchall()
+        return [{**dict(g),"releases":[{**dict(r),"findings":json.loads(r["findings"] or "[]")} for r in c.execute("SELECT * FROM releases WHERE game=? ORDER BY created DESC",(g["id"],))]} for g in games]
+@app.post("/api/games")
+def create_game(v:Game,req:Request):
+    u=user(req); rate(req,"game",20,3600); gid=uid()
+    with db() as c:
+        c.execute("INSERT INTO games VALUES(?,?,?,?,?,?,NULL,NULL)",(gid,u["id"],v.title,v.description,v.release_date.isoformat(),now()))
+    return {"id":gid}
+@app.put("/api/games/{gid}")
+def update_game(gid:str,v:Game,req:Request):
+    u=user(req)
+    with db() as c:
+        own(c,gid,u); c.execute("UPDATE games SET title=?,description=?,release_date=? WHERE id=?",(v.title,v.description,v.release_date.isoformat(),gid))
+    return {"ok":True}
+@app.put("/api/games/{gid}/image/{kind}")
+async def upload_image(gid:str,kind:str,req:Request):
+    u=user(req)
+    if kind not in ("logo","banner"): raise HTTPException(400,"Ungültiger Bildtyp")
+    with db() as c: own(c,gid,u)
+    data=bytearray()
+    async for b in req.stream():
+        data.extend(b)
+        if len(data)>8*1024*1024: raise HTTPException(413,"Bild zu groß")
+    try:
+        Image.MAX_IMAGE_PIXELS=16_000_000
+        with Image.open(BytesIO(data),formats=["PNG","JPEG","WEBP"]) as im:
+            if im.width*im.height>16_000_000: raise ValueError()
+            im=ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((1800,1000) if kind=="banner" else (500,500))
+            name=uid()+".jpg"; im.save(DATA/"images"/name,quality=88)
+    except Exception: raise HTTPException(400,"Ungültiges Bild")
+    with db() as c:
+        c.execute(f"UPDATE games SET {kind}=? WHERE id=?",("/media/"+name,gid))
+    return {"url":"/media/"+name}
+@app.post("/api/games/{gid}/releases")
+def release(gid:str,v:Release,req:Request):
+    u=user(req)
+    if not valid_filename(v.filename) or v.platform not in ("windows","macos","linux","android","ios","other"): raise HTTPException(400,"Ungültiger Dateiname oder Plattform")
+    if v.target not in ("original","exe") or (v.target=="exe" and (Path(v.filename).suffix.lower()!=".zip" or v.platform!="windows" or not v.entry.lower().endswith(".exe"))): raise HTTPException(400,"EXE-Builder benötigt Windows-ZIP mit EXE-Startdatei.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,39}",v.version): raise HTTPException(400,"Ungültige Version")
+    rid=uid()
+    with db() as c:
+        own(c,gid,u)
+        if c.execute("SELECT count(*) FROM releases r JOIN games g ON g.id=r.game WHERE g.owner=? AND r.state IN ('awaiting','uploading','queued','scanning')",(u["id"],)).fetchone()[0]>=5: raise HTTPException(429,"Zu viele offene Uploads")
+        try: c.execute("INSERT INTO releases(id,game,version,platform,filename,source,target,entry,state,findings,sha,size,created,published_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",(rid,gid,v.version,v.platform,v.filename,rid,v.target,v.entry,"awaiting","[]",None,0,now()))
+        except sqlite3.IntegrityError: raise HTTPException(409,"Version und Plattform existieren bereits. Verwende eine neue Versionsnummer.")
+    return {"id":rid}
+@app.put("/api/releases/{rid}/upload")
+async def upload(rid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        r=c.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone()
+        if not r: raise HTTPException(404,"Release nicht gefunden")
+        own(c,r["game"],u)
+        if c.execute("UPDATE releases SET state='uploading' WHERE id=? AND state='awaiting'",(rid,)).rowcount!=1: raise HTTPException(409,"Upload bereits vorhanden")
+    p=DATA/"incoming"/(rid+".part"); total=0
+    try:
+        with p.open("xb") as f:
+            async for chunk in req.stream():
+                total+=len(chunk)
+                if total>MAX_UPLOAD: raise HTTPException(413,"Datei zu groß")
+                f.write(chunk)
+        if total==0: raise HTTPException(400,"Datei leer")
+        p.rename(DATA/"incoming"/rid)
+        with db() as c: c.execute("UPDATE releases SET state='queued',size=? WHERE id=?",(total,rid))
+    except BaseException:
+        p.unlink(missing_ok=True)
+        with db() as c: c.execute("UPDATE releases SET state='awaiting' WHERE id=? AND state='uploading'",(rid,))
+        raise
+    return {"state":"queued"}
+@app.post("/api/releases/{rid}/publish")
+def publish(rid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        r=c.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone()
+        if not r: raise HTTPException(404,"Release nicht gefunden")
+        own(c,r["game"],u)
+        if not u["admin"] and os.environ.get("MAGMA_SELF_PUBLISH","no")!="yes": raise HTTPException(403,"Bereit zur Freigabe durch einen Administrator.")
+        if r["state"]!="ready" or not r["sha"] or not (DATA/"published"/rid).is_file(): raise HTTPException(409,"Keine bestandene Prüfung vorhanden")
+        c.execute("UPDATE releases SET state='published',published_at=? WHERE id=? AND state='ready'",(now(),rid))
+    return {"ok":True}
+@app.post("/api/releases/{rid}/revoke")
+def revoke(rid:str,req:Request):
+    u=user(req)
+    with db() as c:
+        r=c.execute("SELECT * FROM releases WHERE id=?",(rid,)).fetchone()
+        if not r: raise HTTPException(404,"Release nicht gefunden")
+        own(c,r["game"],u)
+        if c.execute("UPDATE releases SET state='revoked' WHERE id=? AND state IN ('published','ready')",(rid,)).rowcount!=1: raise HTTPException(409,"Nicht möglich")
+    return {"ok":True}
+@app.get("/api/artifact/{rid}")
+def artifact(rid:str):
+    with db() as c: r=c.execute("SELECT * FROM releases WHERE id=? AND state='published'",(rid,)).fetchone()
+    if not r: raise HTTPException(404,"Nicht verfügbar")
+    return public_release(r)
+@app.get("/api/download/{rid}")
+def download(rid:str):
+    with db() as c: r=c.execute("SELECT * FROM releases WHERE id=? AND state='published'",(rid,)).fetchone()
+    if not r or not (DATA/"published"/rid).is_file(): raise HTTPException(404,"Nicht verfügbar")
+    return FileResponse(DATA/"published"/rid,media_type="application/octet-stream",filename=r["filename"],headers={"X-Artifact-SHA256":r["sha"]})
+app.mount("/media",StaticFiles(directory=DATA/"images"),name="media")
+app.mount("/",StaticFiles(directory=Path(__file__).parent/"static",html=True),name="web")
