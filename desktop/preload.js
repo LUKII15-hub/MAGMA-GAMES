@@ -3,6 +3,8 @@ const {contextBridge,ipcRenderer,webFrame}=require('electron');
 if(location.protocol==='file:') contextBridge.exposeInMainWorld('magma',{connect:url=>ipcRenderer.invoke('magma:connect',url)});
 if(location.protocol==='https:') contextBridge.exposeInMainWorld('magmaDesktop',{
  openDownloads:()=>ipcRenderer.invoke('magma:open-downloads'),
+ listDownloads:()=>ipcRenderer.invoke('magma:downloads'),
+ showDownload:id=>ipcRenderer.invoke('magma:show-download',id),
  rememberAccount:name=>ipcRenderer.invoke('magma:remember-account',name),
  savedAccounts:()=>ipcRenderer.invoke('magma:saved-accounts'),
  restoreAccount:name=>ipcRenderer.invoke('magma:restore-account',name),

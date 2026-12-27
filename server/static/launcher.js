@@ -5,14 +5,14 @@ function element(tag,attrs={},children=[]){const e=document.createElement(tag);f
 function button(text,fn,cls=''){return element('button',{type:'button',text,onclick:fn,class:cls})}
 function readProfiles(){try{const p=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(p)?p.filter(n=>typeof n==='string'&&/^[A-Za-z0-9_.-]{3,32}$/.test(n)).slice(0,12):[]}catch{return[]}}
 function remember(name){profiles=[name,...profiles.filter(n=>n.toLowerCase()!==name.toLowerCase())].slice(0,12);try{localStorage.setItem(key,JSON.stringify(profiles))}catch{}}
-async function request(path,body){const options={credentials:'same-origin',cache:'no-store'};if(body){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}const r=await fetch('/api'+path,options);const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{data=null}if(!r.ok)throw Error(typeof data?.detail==='string'?data.detail:'Anmeldung fehlgeschlagen ('+r.status+')');return data}
+async function request(path,body){const options={credentials:'same-origin',cache:'no-store'};if(body){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}const r=await fetch('/api'+path,options);const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{data=null}if(!r.ok){if(data?.detail?.code==='ACCOUNT_BLOCKED')window.MagmaSession?.show(data.detail.reason,false);throw Error(typeof data?.detail==='string'?data.detail:'Anmeldung fehlgeschlagen ('+r.status+')')}return data}
 function clearError(){errorEl.textContent=''}
 function enter(){location.replace(current?.must_change_password?'/#settings':'/#home')}
 async function selectAccount(name){
  if(current&&current.name.toLowerCase()===name.toLowerCase()){enter();return}
  clearError();
  if(window.magmaDesktop?.restoreAccount&&saved.some(n=>n.toLowerCase()===name.toLowerCase())){
-   try{if(await window.magmaDesktop.restoreAccount(name)){current=await request('/me');if(current&&current.name.toLowerCase()===name.toLowerCase()){remember(current.name);enter();return}}}catch{}
+   try{const restored=await window.magmaDesktop.restoreAccount(name);if(restored?.blocked){window.MagmaSession?.show(restored.reason,false);return}if(restored){current=await request('/me');if(current&&current.name.toLowerCase()===name.toLowerCase()){remember(current.name);enter();return}}}catch{}
  }
  loginForm(false,name);
 }
@@ -25,4 +25,4 @@ function loginForm(register=false,prefill=''){clearError();const n=element('inpu
  form.onsubmit=async e=>{e.preventDefault();clearError();submit.disabled=true;alternate.disabled=true;try{current=await request(register?'/register':'/login',{name:n.value,password:p.value});remember(current.name);p.value='';try{await window.magmaDesktop?.rememberAccount?.(current.name)}catch{}enter()}catch(err){p.value='';errorEl.textContent=err.message;submit.disabled=false;alternate.disabled=false}};
  container.replaceChildren(element('h1',{text:register?'Konto erstellen':'Anmelden'}),form,...(profiles.length?[button('Zurück zur Kontoauswahl',chooser,'outline small')]:[]));if(prefill)p.focus();else n.focus();
 }
-(async()=>{profiles=readProfiles();try{saved=await window.magmaDesktop?.savedAccounts?.()||[];for(const name of saved)remember(name)}catch{}try{current=await request('/me');if(current){remember(current.name);try{await window.magmaDesktop?.rememberAccount?.(current.name)}catch{}}}catch{}if(profiles.length)chooser();else loginForm()})();
+(async()=>{profiles=readProfiles();try{saved=await window.magmaDesktop?.savedAccounts?.()||[];for(const name of saved)remember(name)}catch{}try{current=await request('/me');if(current){remember(current.name);try{await window.magmaDesktop?.rememberAccount?.(current.name)}catch{}}}catch{}if(await window.MagmaSession?.check())return;if(profiles.length)chooser();else loginForm()})();

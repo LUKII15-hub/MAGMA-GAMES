@@ -193,3 +193,14 @@ button.studio-action:hover{border-color:var(--accent);background:var(--accent-so
 @media(max-width:620px){:root,:root[data-density="compact"]{--sidebar-width:64px}.app-shell .sidebar{padding:15px 6px;gap:22px}.side-brand{padding:0;justify-content:center}.brand-word,.side-nav .nav-label,.sidebar-bottom .nav-label{display:none}.side-nav button,.sidebar-bottom .side-download,.account-button{justify-content:center;gap:0;padding:10px 3px}.app-shell main{padding:22px 15px 55px}.app-shell .hero{padding:24px 18px;min-height:290px}.app-shell footer,footer{flex-direction:column;padding:17px 15px}.grid{grid-template-columns:1fr}.user-row{flex-wrap:wrap;padding:12px}.profile-panel{padding:26px 20px}.section-head{gap:12px}.panel{padding:18px}.retry-upload{grid-template-columns:1fr}header{flex-wrap:wrap;padding:12px 4%}header nav{width:100%}.hero .actions button{flex:1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 :root[data-reduce-motion="true"] *, :root[data-reduce-motion="true"] *::before,:root[data-reduce-motion="true"] *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+.user-block-status{display:grid;justify-items:start;gap:4px;margin-top:5px}
+#account-block-screen{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:auto;background:radial-gradient(ellipse at 50% 0,#68262f,transparent 58%),#120f16;color:#fff;text-align:center;padding:65px 24px 24px}
+.block-content{width:min(600px,100%);padding:30px}
+.block-logo{width:80px;height:80px;margin-bottom:20px;border-radius:20px}
+.block-content h1{font-size:clamp(32px,5vw,56px);margin:0 0 24px;letter-spacing:-.04em}
+.block-content h2{color:#ffb3af;margin:12px 0}
+.block-reason{font-size:1.15rem;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;padding:20px;border:1px solid #88434a;border-radius:16px;background:#321c25;max-height:40vh;overflow:auto}
+.block-content button{margin-top:24px}
+.download-row{display:grid;gap:12px}
+.download-row button{justify-self:start}
+.download-row progress{width:100%;height:8px;accent-color:var(--accent-solid)}

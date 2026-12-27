@@ -102,10 +102,12 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/admin/users/"+a["id"]+"/block",json={"reason":"Test"}).status_code,409)
         self.assertEqual(self.client.post("/api/admin/users/"+v["id"]+"/block",json={"reason":"Test-Sperre"}).status_code,200)
         self.assertIsNone(victim.get("/api/me").json())
+        self.assertEqual(victim.get("/api/session-state").json(),{"active":False,"blocked":True,"reason":"Test-Sperre"})
         self.assertEqual(victim.get("/api/library").status_code,401)
         response=victim.post("/api/login",json={"name":vname,"password":pw})
-        self.assertEqual(response.status_code,403);self.assertIn("Test-Sperre",response.text)
+        self.assertEqual(response.status_code,403);self.assertEqual(response.json()["detail"],{"code":"ACCOUNT_BLOCKED","reason":"Test-Sperre"})
         self.assertEqual(self.client.post("/api/admin/users/"+v["id"]+"/unblock").status_code,200)
+        self.assertFalse(victim.get("/api/session-state").json()["blocked"])
         self.assertEqual(victim.post("/api/login",json={"name":vname,"password":pw}).status_code,200)
         self.assertEqual(victim.get("/api/me").json()["name"],vname)
     def test_create_admin_forced_password_change(self):

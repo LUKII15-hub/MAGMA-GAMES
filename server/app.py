@@ -80,9 +80,10 @@ def login_cookie(r,u):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         c.execute("DELETE FROM sessions WHERE expires<?",(now(),))
+        c.execute("DELETE FROM blocked_sessions WHERE expires<?",(now(),))
         fresh=c.execute("SELECT blocked,block_reason,must_change_password FROM users WHERE id=?",(u["id"],)).fetchone()
         if not fresh or fresh["blocked"]:
-            raise HTTPException(403,"Konto gesperrt."+((" Grund: "+fresh["block_reason"]) if fresh and fresh["block_reason"] else ""))
+            raise HTTPException(403,{"code":"ACCOUNT_BLOCKED","reason":fresh["block_reason"] if fresh and fresh["block_reason"] else "Durch die Administration gesperrt."})
         c.execute("INSERT INTO sessions VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),u["id"],now()+7*86400))
     r.set_cookie("magma_session",token,httponly=True,secure=SECURE,samesite="strict",max_age=7*86400,path="/")
     return {"name":u["name"],"admin":bool(u["admin"]),"must_change_password":bool(fresh["must_change_password"])}
@@ -105,13 +106,26 @@ def login(v:SignIn,req:Request,response:Response):
 @app.post("/api/logout")
 def logout(req:Request,response:Response):
     t=req.cookies.get("magma_session","")
-    with db() as c: c.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(t.encode()).hexdigest(),))
+    with db() as c:
+        hashed=hashlib.sha256(t.encode()).hexdigest()
+        c.execute("DELETE FROM sessions WHERE token=?",(hashed,))
+        c.execute("DELETE FROM blocked_sessions WHERE token=?",(hashed,))
     response.delete_cookie("magma_session",path="/")
     return {"ok":True}
 @app.get("/api/me")
 def me(req:Request):
     u=user(req,False,allow_password_change=True)
     return {"name":u["name"],"admin":bool(u["admin"]),"must_change_password":bool(u["must_change_password"])} if u else None
+@app.get("/api/session-state")
+def session_state(req:Request):
+    t=req.cookies.get("magma_session","")
+    if not t:return {"active":False,"blocked":False}
+    hashed=hashlib.sha256(t.encode()).hexdigest()
+    with db() as c:
+        blocked=c.execute("SELECT u.block_reason FROM blocked_sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>? AND u.blocked=1",(hashed,now())).fetchone()
+        if blocked:return {"active":False,"blocked":True,"reason":blocked["block_reason"] or "Durch die Administration gesperrt."}
+        active=c.execute("SELECT 1 FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND s.expires>? AND u.blocked=0",(hashed,now())).fetchone()
+        return {"active":bool(active),"blocked":False}
 def require_admin(req):
     u=user(req)
     if not u["admin"]: raise HTTPException(403,"Nur Administratoren.")
@@ -155,6 +169,8 @@ def block_user(target_id:str,v:BlockRequest,req:Request):
         if not target: raise HTTPException(404,"Konto nicht gefunden.")
         if target["id"]==admin["id"] or target["admin"]: raise HTTPException(409,"Administratorkonten sind vor Sperrungen geschützt.")
         c.execute("UPDATE users SET blocked=1,block_reason=?,blocked_at=? WHERE id=?",(v.reason.strip() or "Durch die Administration gesperrt.",now(),target_id))
+        c.execute("DELETE FROM blocked_sessions WHERE expires<?",(now(),))
+        c.execute("INSERT OR REPLACE INTO blocked_sessions(token,uid,expires) SELECT token,uid,expires FROM sessions WHERE uid=? AND expires>?",(target_id,now()))
         c.execute("DELETE FROM sessions WHERE uid=?",(target_id,))
     return {"ok":True}
 @app.post("/api/admin/users/{target_id}/unblock")
@@ -163,6 +179,7 @@ def unblock_user(target_id:str,req:Request):
     with db() as c:
         if c.execute("UPDATE users SET blocked=0,block_reason=NULL,blocked_at=NULL WHERE id=?",(target_id,)).rowcount!=1:
             raise HTTPException(404,"Konto nicht gefunden.")
+        c.execute("DELETE FROM blocked_sessions WHERE uid=?",(target_id,))
     return {"ok":True}
 def game_json(c,g):
     r=c.execute("SELECT * FROM releases WHERE game=? AND state='published' ORDER BY published_at DESC",(g["id"],)).fetchall()
