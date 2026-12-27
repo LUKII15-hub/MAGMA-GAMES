@@ -159,7 +159,7 @@ async function renderStudio(){
    ...g.releases.map(r=>releaseRow(r,g)),elem('details',{},[elem('summary',{text:studioMode==='builder'?'EXE für dieses Spiel bauen':'Neue Version oder Datei hochladen'}),releaseForm(g,studioMode==='builder'?'exe':null)])
  ]));
  main.replaceChildren(...nodes);
- if(selection&&owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state))))refreshTimer=setTimeout(()=>{if(!dlg.open&&!main.querySelector('input:focus,textarea:focus,select:focus')&&!main.querySelector('details[open]'))render()},1000);
+ if(selection&&owned.some(g=>g.releases.some(r=>['queued','scanning'].includes(r.state)))){const refresh=()=>{if(page!=='studio'||studioMode!=='choose')return;if(dlg.open||main.querySelector('input:focus,textarea:focus,select:focus')||main.querySelector('details[open]'))refreshTimer=setTimeout(refresh,1000);else render()};refreshTimer=setTimeout(refresh,1000)}
 }
 function adminCreateForm(){
  const name=elem('input',{required:'',minlength:'3',maxlength:'32',autocomplete:'off',placeholder:'ADMINNAME'});
@@ -250,7 +250,7 @@ function go(p){if(account?.must_change_password)p='settings';if(!['home','store'
 $('#global-search').onsubmit=e=>{e.preventDefault();if(account?.must_change_password)return;storeQuery=$('#global-query').value;go('store')};
 $('#theme-toggle').onclick=()=>MagmaPreferences.set('mode',document.documentElement.dataset.color==='light'?'dark':'light');
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!dlg.open&&!document.getElementById('account-block-screen')&&!account?.must_change_password){e.preventDefault();$('#global-query').focus()}});
-document.querySelectorAll('nav button[data-page]').forEach(b=>b.onclick=()=>go(b.dataset.page));window.addEventListener('hashchange',()=>{let p=location.hash.slice(1)||'home';if(p!==page)go(p)});(async()=>{try{account=await api('/me')}catch{}if(window.magmaDesktop&&!account){if(!await window.MagmaSession?.check())location.replace('/launcher.html');return}go(location.hash.slice(1)||window.MagmaPreferences.get().startup)})();
+document.querySelectorAll('nav button[data-page]').forEach(b=>{b.title=b.getAttribute('aria-label');b.onclick=()=>go(b.dataset.page)});window.addEventListener('hashchange',()=>{let p=location.hash.slice(1)||'home';if(p!==page)go(p)});(async()=>{try{account=await api('/me')}catch{}if(window.magmaDesktop&&!account){if(!await window.MagmaSession?.check())location.replace('/launcher.html');return}go(location.hash.slice(1)||window.MagmaPreferences.get().startup)})();
 
 if(window.magmaDesktop){
   const download=document.getElementById('desktop-downloads');download.hidden=false;download.onclick=()=>go('downloads');

@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.get_by_text("QAGame.exe · 1.0.0 · Windows",exact=True).wait_for()
             page.get_by_role("button",name="Einstellungen").click()
             page.get_by_label("Design",exact=True).select_option("glass")
-            page.get_by_label("Farbmodus").select_option("light")
+            page.get_by_label("Farbmodus",exact=True).select_option("light")
             page.get_by_label("Spieleansicht").select_option("list")
             page.get_by_label("Seitenmenü").select_option("compact")
             assert page.locator("html").get_attribute("data-layout")=="list"
